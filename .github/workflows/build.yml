@@ -1,0 +1,110 @@
+name: Build ModePro (APK + Windows)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['tools/**', '**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VERSION: 1.1.${{ github.run_number }}  # 1.1.x since the move to khalilbouadi (run numbers restarted)
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Install
+        run: npm ci
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
+      - name: Build web
+        run: npm run build
+        env: { APP_VERSION: '${{ env.VERSION }}' }
+      - name: Android project
+        run: |
+          npx cap add android
+          python3 tools/ci/patch-android.py "$VERSION" "10${{ github.run_number }}"
+          npx cap sync android
+      - name: Gradle build
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk ModePro.apk
+      - name: Verify APK signing key
+        run: |
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          FP=$($APKSIGNER verify --print-certs ModePro.apk | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
+          echo "cert: $FP"
+          test "$FP" = "a4d8fbe5ccdc600838861f149d5a5f1dc0334d010ca260e287ec66cb93a9fb41"
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: ModePro.apk }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Install
+        run: npm ci
+      - name: Set version
+        run: npm version ${{ env.VERSION }} --no-git-tag-version --allow-same-version
+      - name: Build web
+        run: npm run build
+        env: { APP_VERSION: '${{ env.VERSION }}' }
+      - name: Build installer
+        run: npx electron-builder --win nsis --publish never
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out }
+      - name: Files
+        run: |
+          mkdir -p out/fixed
+          cp out/win/ModePro-Setup-*.exe out/fixed/ModePro-Setup.exe
+          ls -la out/*
+      - name: Release (this repo)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: ModePro v${{ env.VERSION }}
+          files: |
+            out/apk/ModePro.apk
+            out/win/*.exe
+            out/win/*.blockmap
+            out/win/latest.yml
+      - name: Public release (auto-update)
+        if: ${{ env.HAS_TOKEN == 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: khalilbouadi/modepro_releases
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: v${{ env.VERSION }}
+          name: ModePro v${{ env.VERSION }}
+          make_latest: true
+          files: |
+            out/apk/ModePro.apk
+            out/fixed/ModePro-Setup.exe
+            out/win/*.exe
+            out/win/*.blockmap
+            out/win/latest.yml
+    env:
+      HAS_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}

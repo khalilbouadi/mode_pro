@@ -1,0 +1,29 @@
+@import '@fontsource/amiri/arabic-400.css';
+@import '@fontsource/amiri/arabic-700.css';
+@import '@fontsource/amiri/latin-400.css';
+@import '@fontsource/amiri/latin-700.css';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { height: 100%; }
+body { background: #F6F7F9; color: #0B1C30; font-family: Amiri, 'Times New Roman', serif; font-size-adjust: 0.5; line-height: 1.6; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+.num { font-variant-numeric: tabular-nums; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+input, select, textarea, button { font: inherit; }
+@layer components {
+  .card { @apply bg-white rounded-lg border border-stone-line shadow-card; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 h-11 text-[14px] font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed select-none; }
+  .btn-dark { @apply btn bg-ink text-white hover:bg-ink-soft; }
+  .btn-line { @apply btn border border-stone-mid text-ink bg-white hover:bg-stone-fill; }
+  .btn-gold { @apply btn border border-gold bg-gold-tint text-gold-text hover:bg-[#E0F2FE]; }
+  .btn-soft { @apply btn bg-sc-low text-ink hover:bg-sc; }
+  .field { @apply w-full h-11 rounded bg-sc-low px-3 text-[14px] outline-none border border-transparent focus:bg-white focus:border-stone-line focus:shadow-[0_0_0_1.5px_#0284C7] transition; }
+  .label { @apply block text-[12px] font-medium text-muted mb-1; }
+  .chip { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[13px] font-medium border transition-colors; }
+  .chip-on { @apply chip bg-ink text-white border-ink; }
+  .chip-off { @apply chip bg-white text-ink border-stone-line hover:bg-stone-fill; }
+  .pill { @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold; }
+  .h-title { @apply text-[22px] md:text-[26px] font-semibold tracking-tight text-ink; }
+}

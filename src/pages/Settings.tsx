@@ -1,0 +1,321 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import QRCode from 'qrcode'
+import {
+  Save, Download, Upload, RotateCcw, Store, Users, KeyRound, Smartphone, Printer, ScrollText, Info, QrCode,
+  RefreshCw, Unlink, Plus, Trash2, MessageCircle, ShieldCheck, Wifi, LogOut,
+} from 'lucide-react'
+import { db, getSettings, saveSettings, dateOf, timeOf, DEFAULT_SETTINGS, SYNC_TABLES, type Settings, type User } from '../lib/db'
+import { licenseStatus, activate, type LicenseStatus } from '../lib/license'
+import { APP_VERSION, CONTACT_PHONE, waLink } from '../lib/brand'
+import { electron, isElectron, openUrl } from '../lib/native'
+import { setOwnerPin, useOwnerPinSet, hashPin, setWho, useLock, ownerLogout, useIsOwner, audit, AUDIT_KINDS } from '../lib/lock'
+import { exportBackup, restoreBackup } from '../lib/backup'
+import { getLink, listPhones, newPairCode, revokePhone, pairWith, parsePairQr, unlink, syncNow, onSyncState, SYNC_PORT, type Phone, type SyncState, type Link } from '../lib/sync'
+import { toast, ask, Modal } from '../components/ui'
+import Scanner from '../components/Scanner'
+import { OwnerOnly } from '../components/Gates'
+
+function Section({ icon, title, children, sub }: { icon: ReactNode; title: string; sub?: string; children: ReactNode }) {
+  return (
+    <div className="card p-5">
+      <div className="font-semibold flex items-center gap-2">{icon} {title}</div>
+      {sub && <div className="text-[13px] text-umber mt-0.5">{sub}</div>}
+      <div className="mt-4">{children}</div>
+    </div>
+  )
+}
+
+/* ───────── بيانات المحل ───────── */
+
+function ShopSection() {
+  const [s, setS] = useState<Settings>(DEFAULT_SETTINGS)
+  useEffect(() => { getSettings().then(setS) }, [])
+  const F = (k: keyof Settings, label: string, opts: { wide?: boolean; numeric?: boolean } = {}) => (
+    <div className={opts.wide ? 'sm:col-span-2' : ''}><label className="label">{label}</label>
+      <input className={`field ${opts.numeric ? 'num' : ''}`} inputMode={opts.numeric ? 'numeric' : undefined} value={String(s[k])}
+        onChange={e => setS({ ...s, [k]: opts.numeric ? Number(e.target.value.replace(/[^\d.]/g, '')) || 0 : e.target.value })} /></div>
+  )
+  return (
+    <Section icon={<Store size={18} />} title="بيانات المحل" sub="تظهر على التذكرة، وتصل إلى الهواتف المرتبطة">
+      <div className="grid sm:grid-cols-2 gap-3">
+        {F('shopName', 'اسم المحل')}{F('shopTag', 'النشاط (سطر تحت الاسم)')}
+        {F('address', 'العنوان', { wide: true })}{F('phone', 'الهاتف')}{F('cashier', 'اسم البائع الافتراضي')}
+        {F('rc', 'السجل التجاري RC (اختياري)')}{F('nif', 'NIF (اختياري)')}
+        {F('tva', 'نسبة TVA % (0 = لا تظهر)', { numeric: true })}{F('minStockDefault', 'حد التنبيه الافتراضي', { numeric: true })}
+        {F('footer', 'عبارة أسفل التذكرة', { wide: true })}
+      </div>
+      <button className="btn-dark mt-4" onClick={async () => { await saveSettings(s); toast('حُفظت الإعدادات') }}><Save size={16} /> حفظ</button>
+    </Section>
+  )
+}
+
+/* ───────── البائعون وكلمة السر ───────── */
+
+function UsersSection() {
+  const users = useLiveQuery(() => db.users.toArray(), []) || []
+  const pinSet = useOwnerPinSet()
+  const l = useLock()
+  const [pin, setPin] = useState({ a: '', b: '' })
+  const [nu, setNu] = useState({ name: '', pin: '' })
+  const [pinOpen, setPinOpen] = useState(false)
+  const savePin = async () => {
+    if (pin.a.length < 4) return toast('4 أرقام على الأقل', 'err')
+    if (pin.a !== pin.b) return toast('الرمزان غير متطابقين', 'err')
+    await setOwnerPin(pin.a); setPin({ a: '', b: '' }); setPinOpen(false); toast('ضُبطت كلمة السر')
+  }
+  const addUser = async () => {
+    if (!nu.name.trim()) return
+    await db.users.add({ name: nu.name.trim(), pin: nu.pin ? await hashPin(nu.pin) : '', active: true, createdAt: Date.now() })
+    await audit('user', `إضافة البائع ${nu.name}`)
+    setNu({ name: '', pin: '' })
+  }
+  const toggle = async (u: User) => { await db.users.update(u.id!, { active: !u.active }); await audit('user', `${u.active ? 'إيقاف' : 'تفعيل'} البائع ${u.name}`) }
+  return (
+    <Section icon={<Users size={18} />} title="البائعون وكلمة سر صاحب المحل" sub="مع كلمة السر، يرى البائع البيع والمخزون والزبائن فقط؛ الأرباح والمشتريات والإعدادات لصاحب المحل">
+      <div className="flex flex-wrap items-center gap-2 mb-5">
+        <span className={`pill ${pinSet ? 'bg-ok-bg text-ok-fg' : 'bg-low-bg text-low-fg'}`}><ShieldCheck size={12} /> {pinSet ? 'كلمة السر مضبوطة' : 'دون كلمة سر: كل من يفتح التطبيق يرى كل شيء'}</span>
+        <button className="btn-line h-9" onClick={() => setPinOpen(true)}><KeyRound size={15} /> {pinSet ? 'تغيير كلمة السر' : 'ضبط كلمة السر'}</button>
+        {pinSet && <button className="btn-soft h-9" onClick={() => setOwnerPin(null)}>إلغاؤها</button>}
+        {pinSet && l.unlocked && <button className="btn-soft h-9" onClick={ownerLogout}><LogOut size={15} /> خروج صاحب المحل</button>}
+      </div>
+      <div className="text-[13px] font-semibold mb-2">البائعون {users.length > 0 && <span className="text-umber font-normal">— عند بدء التطبيق يُسأل «من يبيع الآن؟»</span>}</div>
+      {users.map(u => (
+        <div key={u.id} className="flex items-center gap-3 py-2 border-b border-stone-line">
+          <span className="w-8 h-8 rounded-full bg-sc grid place-items-center text-[13px] font-semibold">{u.name[0]}</span>
+          <span className={`flex-1 ${u.active ? '' : 'line-through text-umber'}`}>{u.name} {u.pin ? '' : <span className="text-[11px] text-umber">(دون رمز)</span>}</span>
+          <button className="text-[12px] text-gold-deep" onClick={() => toggle(u)}>{u.active ? 'إيقاف' : 'تفعيل'}</button>
+        </div>
+      ))}
+      <div className="flex gap-2 mt-3">
+        <input className="field" placeholder="اسم البائع" value={nu.name} onChange={e => setNu({ ...nu, name: e.target.value })} />
+        <input className="field w-32 num" inputMode="numeric" placeholder="رمز (اختياري)" value={nu.pin} onChange={e => setNu({ ...nu, pin: e.target.value.replace(/\D/g, '').slice(0, 8) })} />
+        <button className="btn-dark shrink-0" onClick={addUser}><Plus size={16} /></button>
+      </div>
+      {users.length > 0 && <button className="btn-soft h-9 mt-3" onClick={() => setWho('')}>تبديل البائع الحالي ({l.who || '—'})</button>}
+      <Modal open={pinOpen} onClose={() => setPinOpen(false)} title="كلمة سر صاحب المحل" footer={<button className="btn-dark" onClick={savePin}>حفظ</button>}>
+        <div className="space-y-3">
+          <div><label className="label">رمز من 4 إلى 8 أرقام</label><input autoFocus type="password" inputMode="numeric" className="field num" value={pin.a} onChange={e => setPin({ ...pin, a: e.target.value.replace(/\D/g, '').slice(0, 8) })} /></div>
+          <div><label className="label">أعد كتابته</label><input type="password" inputMode="numeric" className="field num" value={pin.b} onChange={e => setPin({ ...pin, b: e.target.value.replace(/\D/g, '').slice(0, 8) })} /></div>
+          <div className="text-[12px] text-umber">احفظه جيداً. إن نسيته: انسخ بياناتك احتياطياً واتصل بنا.</div>
+        </div>
+      </Modal>
+    </Section>
+  )
+}
+
+/* ───────── الترخيص ───────── */
+
+function LicenseSection() {
+  const [st, setSt] = useState<LicenseStatus | null>(null)
+  const [code, setCode] = useState('')
+  const [msg, setMsg] = useState('')
+  useEffect(() => { licenseStatus().then(setSt) }, [])
+  if (!st) return null
+  const go = async () => { const r = await activate(code); setMsg(r.msg); if (r.ok) { setCode(''); setSt(await licenseStatus()); await audit('license', r.msg) } }
+  return (
+    <Section icon={<KeyRound size={18} />} title="الترخيص والتفعيل">
+      <div className={`rounded-lg p-4 mb-4 ${st.state === 'licensed' ? 'bg-ok-bg' : st.state === 'trial' ? 'bg-gold-tint border border-gold/30' : 'bg-out-bg'}`}>
+        <div className="font-semibold">{st.state === 'licensed' ? (st.via ? `مفعّل عبر حاسوب المحل («${st.name}»)` : `مفعّل باسم «${st.name}»`) : st.state === 'trial' ? 'الفترة التجريبية' : 'منتهٍ'}</div>
+        <div className="text-[13px] text-muted">{st.state === 'licensed' ? `صالح حتى ${st.expires} (${st.daysLeft} يوماً)` : st.state === 'trial' ? `بقي ${st.daysLeft} يوماً (حتى ${st.trialEnd})` : ''}</div>
+      </div>
+      <div className="label">رقم هذا الجهاز</div>
+      <div className="flex gap-2 mb-4"><div className="field flex items-center num font-semibold tracking-wider select-all" dir="ltr">{st.device}</div>
+        <button className="btn-line shrink-0" onClick={() => navigator.clipboard?.writeText(st.device).then(() => toast('نُسخ'))}>نسخ</button>
+        <button className="btn shrink-0 bg-[#25D366] text-white" onClick={() => openUrl(waLink(`السلام عليكم، أريد ${st.state === 'licensed' ? 'تجديد' : 'تفعيل'} ModePro.\nرقم الجهاز: ${st.device}`))}><MessageCircle size={16} /></button></div>
+      <div className="text-[12px] text-umber mb-3">{isElectron() ? 'تفعيل هذا الحاسوب يفعّل تلقائياً كل الهواتف المرتبطة به.' : 'هاتف مرتبط بحاسوب مفعّل يُفعَّل تلقائياً، ولا يحتاج رمزاً خاصاً.'}</div>
+      <div className="label">رمز التفعيل</div>
+      <textarea className="field h-20 py-2 text-[12px] num" dir="ltr" placeholder="MP1.xxxx.yyyy" value={code} onChange={e => setCode(e.target.value)} />
+      {msg && <div className="text-[13px] mt-2">{msg}</div>}
+      <button className="btn-dark mt-3" disabled={!code.trim()} onClick={go}>تفعيل</button>
+    </Section>
+  )
+}
+
+/* ───────── الربط والمزامنة ───────── */
+
+function ServerPanel() {
+  const [info, setInfo] = useState<{ ips: string[]; port: number; running: boolean } | null>(null)
+  const [qr, setQr] = useState<{ img: string; code: string; url: string; role: string } | null>(null)
+  const phones = useLiveQuery(listPhones, []) || []
+  useEffect(() => {
+    const refresh = () => electron()?.lanInfo().then(setInfo)
+    refresh()
+    const t = setInterval(refresh, 5000)
+    return () => clearInterval(t)
+  }, [])
+  const pair = async (role: Phone['role']) => {
+    const code = await newPairCode(role)
+    const url = `http://${info?.ips[0] || '192.168.1.2'}:${info?.port || SYNC_PORT}`
+    setQr({ img: await QRCode.toDataURL(`MPSYNC|${url}|${code}`, { margin: 1, width: 280 }), code, url, role })
+  }
+  return (
+    <>
+      <div className={`rounded-lg p-3 mb-4 text-[13px] ${info?.running ? 'bg-ok-bg text-ok-fg' : 'bg-low-bg text-low-fg'}`}>
+        <Wifi size={14} className="inline me-1" /> {info?.running ? `هذا الحاسوب هو الرئيسي — يستقبل الهواتف على ${info.ips.join(' أو ') || '…'} (المنفذ ${info.port})` : 'خادم المزامنة متوقف'}
+      </div>
+      <div className="flex gap-2 mb-4">
+        <button className="btn-dark" onClick={() => pair('full')}><QrCode size={16} /> ربط هاتف (كامل)</button>
+        <button className="btn-line" onClick={() => pair('seller')}><QrCode size={16} /> ربط هاتف بائع</button>
+      </div>
+      <div className="text-[13px] font-semibold mb-2">الهواتف المرتبطة</div>
+      {phones.length === 0 && <div className="text-[13px] text-umber">لا هواتف بعد</div>}
+      {phones.map(p => (
+        <div key={p.token} className="flex items-center gap-3 py-2 border-b border-stone-line text-[13px]">
+          <Smartphone size={16} />
+          <div className="flex-1"><div className="font-medium">{p.name} <span className="pill bg-sc text-ink">{p.role === 'seller' ? 'بائع' : 'كامل'}</span></div>
+            <div className="text-[11px] text-umber num">{p.device} · آخر اتصال: {p.last ? `${dateOf(p.last)} ${timeOf(p.last)}` : '—'}</div></div>
+          <button className="text-out-fg text-[12px]" onClick={async () => { if (await ask(`إلغاء ربط «${p.name}»؟`, true)) revokePhone(p.token) }}><Trash2 size={15} /></button>
+        </div>
+      ))}
+      <Modal open={!!qr} onClose={() => setQr(null)} title={`ربط هاتف ${qr?.role === 'seller' ? 'بائع' : 'كامل'}`}>
+        {qr && <div className="text-center">
+          <img src={qr.img} className="mx-auto rounded-lg border border-stone-line" width={260} height={260} />
+          <div className="text-[13px] text-umber mt-3">في الهاتف: ModePro ← الإعدادات ← الربط بالحاسوب ← مسح الرمز</div>
+          <div className="mt-3 text-[13px]">أو أدخل يدوياً: <b className="num" dir="ltr">{qr.url}</b> والرمز <b className="num text-[18px] tracking-widest">{qr.code}</b></div>
+          <div className="text-[11px] text-umber mt-2">صالح 15 دقيقة. الهاتف والحاسوب على شبكة الواي فاي نفسها.</div>
+        </div>}
+      </Modal>
+    </>
+  )
+}
+
+function Linked({ link, st }: { link: Link; st: SyncState | null }) {
+  return (
+    <>
+      <div className={`rounded-lg p-4 mb-3 ${st?.ok ? 'bg-ok-bg' : st?.error ? 'bg-out-bg' : 'bg-sc-low'}`}>
+        <div className="font-semibold">مرتبط بـ «{link.shop}» <span className="pill bg-white text-ink">{link.role === 'seller' ? 'بائع' : 'كامل'}</span></div>
+        <div className="text-[12px] text-muted num" dir="ltr">{link.url}</div>
+        <div className="text-[13px] mt-1">{st?.error ? `⚠ ${st.error}` : st?.at ? `آخر مزامنة ${timeOf(st.at)}` : 'جارٍ…'}</div>
+      </div>
+      <div className="flex gap-2">
+        <button className="btn-dark" onClick={() => syncNow().then(s => toast(s.ok ? 'تمت المزامنة' : s.error || 'تعذّرت', s.ok ? 'ok' : 'err'))}><RefreshCw size={16} /> مزامنة الآن</button>
+        <button className="btn-line" onClick={async () => { if (await ask('فك الربط؟ يبقى ما في الهاتف من بيانات لكنه لا يتزامن بعدها.', true)) unlink() }}><Unlink size={16} /> فك الربط</button>
+      </div>
+    </>
+  )
+}
+
+function PhonePanel() {
+  const link = useLiveQuery(getLink, [])
+  const [st, setSt] = useState<SyncState | null>(null)
+  const [scan, setScan] = useState(false)
+  const [m, setM] = useState({ url: '', code: '', name: '' })
+  const [busy, setBusy] = useState(false)
+  useEffect(() => onSyncState(setSt), [])
+  const doPair = async (url: string, code: string) => {
+    if (!(await ask('ربط هذا الهاتف يستبدل بياناته ببيانات الحاسوب الرئيسي. متابعة؟', true))) return
+    setBusy(true)
+    const r = await pairWith(url, code, m.name || 'هاتف')
+    setBusy(false)
+    toast(r.msg, r.ok ? 'ok' : 'err')
+  }
+  if (link === undefined) return null
+  if (link) return <Linked link={link} st={st} />
+  return (
+    <>
+      <div className="text-[13px] text-umber mb-3">اربط هذا الجهاز بالحاسوب الرئيسي ليعمل على بيانات المحل نفسها (البيع، المخزون، الزبائن).</div>
+      <div className="mb-3"><label className="label">اسم هذا الهاتف</label><input className="field" placeholder="مثال: هاتف أمين" value={m.name} onChange={e => setM({ ...m, name: e.target.value })} /></div>
+      <button className="btn-dark w-full mb-3" disabled={busy} onClick={() => setScan(true)}><QrCode size={17} /> مسح رمز الربط من الحاسوب</button>
+      <div className="text-[12px] text-umber text-center mb-2">أو يدوياً</div>
+      <div className="grid grid-cols-[1fr_110px_auto] gap-2">
+        <input className="field num" dir="ltr" placeholder="192.168.1.10" value={m.url} onChange={e => setM({ ...m, url: e.target.value })} />
+        <input className="field num" inputMode="numeric" placeholder="الرمز" value={m.code} onChange={e => setM({ ...m, code: e.target.value.replace(/\D/g, '') })} />
+        <button className="btn-line" disabled={busy || !m.url || !m.code} onClick={() => doPair(m.url, m.code)}>ربط</button>
+      </div>
+      <Scanner open={scan} title="امسح رمز الربط" onClose={() => setScan(false)} onResult={t => { setScan(false); const p = parsePairQr(t); if (p) doPair(p.url, p.code); else toast('هذا ليس رمز ربط ModePro', 'err') }} />
+    </>
+  )
+}
+
+/* ───────── الطباعة والنسخ ───────── */
+
+function PrintSection() {
+  const direct = useLiveQuery(async () => !!(await db.kv.get('directPrint'))?.value, []) ?? false
+  return (
+    <Section icon={<Printer size={18} />} title="الطباعة" sub={isElectron() ? 'تذكرة حرارية 80 مم وملصقات 50×30 مم' : 'على الهاتف تُنشأ التذكرة PDF وتُشارك (واتساب، طابعة بلوتوث…)'}>
+      {isElectron() ? (
+        <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" className="w-4 h-4 accent-[#0284C7]" checked={direct} onChange={e => db.kv.put({ key: 'directPrint', value: e.target.checked })} /> طباعة مباشرة على الطابعة الافتراضية دون نافذة</label>
+      ) : <div className="text-[13px] text-umber">لا إعدادات إضافية.</div>}
+    </Section>
+  )
+}
+
+function BackupSection() {
+  const last = useLiveQuery(async () => (await db.kv.get('lastBackup'))?.value as number | undefined, [])
+  const [dir, setDir] = useState('')
+  useEffect(() => { electron()?.backupDir().then(setDir) }, [])
+  const restore = async (file?: File) => {
+    if (!file) return
+    if (!(await ask('استرجاع هذه النسخة يستبدل كل البيانات الحالية. متابعة؟', true))) return
+    try { await restoreBackup(await file.text()); await audit('backup', 'استرجاع نسخة احتياطية'); toast('استُرجعت البيانات'); setTimeout(() => location.reload(), 600) }
+    catch { toast('الملف ليس نسخة ModePro صالحة', 'err') }
+  }
+  const wipe = async () => {
+    if (!(await ask('مسح كل السلع والفواتير والزبائن والبدء من جديد؟ نزّل نسخة احتياطية أولاً. لا يمكن التراجع.', true))) return
+    const keep = await db.config.get('settings')
+    const tables = [...SYNC_TABLES, 'held'] as const
+    await db.transaction('rw', tables.map(t => db.table(t)), async () => { for (const t of tables) await db.table(t).clear() })
+    if (keep) await db.config.put({ id: 'settings', value: keep.value })
+    await db.kv.put({ key: 'seeded', value: true })
+    toast('مُسحت البيانات'); setTimeout(() => location.reload(), 600)
+  }
+  return (
+    <Section icon={<Download size={18} />} title="النسخ الاحتياطي" sub={isElectron() ? `نسخة تلقائية كل يوم في: ${dir}` : 'نزّل نسخة بانتظام واحفظها في فلاش أو Google Drive'}>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-dark" onClick={async () => { const w = await exportBackup(); toast(isElectron() ? `حُفظت في ${w}` : 'نُزّلت النسخة') }}><Download size={16} /> نسخة الآن</button>
+        <label className="btn-line cursor-pointer"><Upload size={16} /> استرجاع نسخة<input type="file" accept=".json,application/json" className="hidden" onChange={e => restore(e.target.files?.[0])} /></label>
+        {isElectron() && <button className="btn-soft" onClick={async () => { const d = await electron()!.pickBackupDir(); if (d) setDir(d) }}>تغيير المجلد (فلاش…)</button>}
+      </div>
+      {last && <div className="text-[12px] text-umber mt-2">آخر نسخة يدوية: {dateOf(last)} {timeOf(last)}</div>}
+      <button className="btn-line text-out-fg border-out/40 mt-5" onClick={wipe}><RotateCcw size={16} /> مسح كل البيانات والبدء من جديد</button>
+    </Section>
+  )
+}
+
+function AuditSection() {
+  const list = useLiveQuery(() => db.audit.orderBy('at').reverse().limit(200).toArray(), []) || []
+  const [open, setOpen] = useState(false)
+  return (
+    <Section icon={<ScrollText size={18} />} title="سجل العمليات الحساسة" sub="الإلغاء، تعديل المخزون، التخفيضات الكبيرة، إغلاق الصندوق، البائعون…">
+      <button className="btn-line" onClick={() => setOpen(true)}>عرض السجل ({list.length})</button>
+      <Modal open={open} onClose={() => setOpen(false)} title="سجل العمليات" wide>
+        {list.length === 0 && <div className="text-[13px] text-umber text-center py-6">لا عمليات بعد</div>}
+        {list.map(a => (
+          <div key={a.id} className="flex gap-3 py-2 border-b border-stone-line text-[13px]">
+            <span className="pill bg-sc text-ink shrink-0 h-fit">{AUDIT_KINDS[a.kind] || a.kind}</span>
+            <div className="flex-1">{a.text}<div className="text-[11px] text-umber">{a.by || '—'} · {a.device}</div></div>
+            <span className="text-[11px] text-umber num whitespace-nowrap">{dateOf(a.at)} {timeOf(a.at)}</span>
+          </div>
+        ))}
+      </Modal>
+    </Section>
+  )
+}
+
+export default function SettingsPage() {
+  const isOwner = useIsOwner()
+  return (
+    <div className="max-w-3xl mx-auto w-full flex flex-col gap-4">
+      <h1 className="h-title">الإعدادات</h1>
+      <LicenseSection />
+      <Section icon={<Smartphone size={18} />} title={isElectron() ? 'الهواتف المرتبطة (المزامنة)' : 'الربط بالحاسوب الرئيسي'}>
+        {isElectron() ? (isOwner ? <ServerPanel /> : <div className="text-[13px] text-umber">لصاحب المحل</div>) : <PhonePanel />}
+      </Section>
+      <PrintSection />
+      <OwnerOnly>
+        <div className="flex flex-col gap-4">
+          <ShopSection />
+          <UsersSection />
+          <BackupSection />
+          <AuditSection />
+        </div>
+      </OwnerOnly>
+      <Section icon={<Info size={18} />} title="حول التطبيق">
+        <div className="text-[14px]">ModePro — نقطة بيع ومخزون لمحلات الملابس والأحذية · الإصدار <b className="num">{APP_VERSION}</b></div>
+        <div className="text-[13px] text-umber mt-1">الدعم والتراخيص: <span className="num">{CONTACT_PHONE}</span></div>
+        <button className="btn mt-3 bg-[#25D366] text-white" onClick={() => openUrl(waLink('السلام عليكم، لدي سؤال عن تطبيق ModePro.'))}><MessageCircle size={16} /> واتساب</button>
+      </Section>
+    </div>
+  )
+}
