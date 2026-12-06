@@ -1,15 +1,18 @@
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { db, localDate } from './db'
 import { platformPrefix } from './native'
+import { TRIAL_TOTAL, trialPlan, setLimited } from './trial'
 
 /* ───────── الترخيص ─────────
- * تجربة 30 يوماً من أول تشغيل، ثم رمز سنوي:
+ * تجربة: 5 أيام كاملة ثم وضع محدود حتى 30 يوماً (lib/trial.ts)، ثم رمز سنوي:
  *   MP1.<base64url(JSON {n, d:[أرقام الأجهزة], e:'YYYY-MM-DD', i:'YYYY-MM-DD'})>.<base64url(توقيع Ed25519)>
  * التوقيع على النص «MP1.<البيانات>» بالمفتاح الخاص نفسه للتطبيقات الأخرى.
  */
 
 export const PUBLIC_KEY = (import.meta.env.VITE_TEST_PUB as string | undefined) || 'e4ddf4193fef62471058dd9cc8e5f20f51c5773e0d158ddbb4d5cd7480a992e9'
-export const TRIAL_DAYS = 4
+/** مدة التجربة الكاملة قبل «الحل الوسط» (لمن بدأ قبل 6 ديسمبر 2026) */
+const LEGACY_FULL_DAYS = 4
+export const TRIAL_DAYS = TRIAL_TOTAL
 /** الجهاز المرتبط يبقى مفعّلاً بترخيص الحاسوب ما دام آخر اتصال ناجح خلال هذه المدة */
 export const INHERIT_DAYS = 45
 const PREFIX = 'MP1'
@@ -60,6 +63,9 @@ export interface LicenseStatus {
   expires?: string
   trialEnd?: string
   via?: 'pc'
+  /** الوضع المحدود من التجربة (بعد الأيام الكاملة) */
+  limited?: boolean
+  fullLeft?: number
 }
 
 const dayMs = 86400000
@@ -76,6 +82,12 @@ async function safeToday() {
 }
 
 export async function licenseStatus(): Promise<LicenseStatus> {
+  const st = await licenseStatusRaw()
+  setLimited(st.state === 'trial' && !!st.limited, st.daysLeft)
+  return st
+}
+
+async function licenseStatusRaw(): Promise<LicenseStatus> {
   const device = await deviceId()
   const today = await safeToday()
   const code = ((await db.kv.get('license'))?.value as string) || localStorage.getItem('mp_lic') || ''
@@ -94,10 +106,10 @@ export async function licenseStatus(): Promise<LicenseStatus> {
   if (!start) start = today
   await db.kv.put({ key: 'trialStart', value: start })
   localStorage.setItem('mp_trial', start)
-  const used = daysBetween(start, today)
-  const left = TRIAL_DAYS - used
-  const end = new Date(new Date(start + 'T12:00').getTime() + TRIAL_DAYS * dayMs)
-  return { state: left > 0 ? 'trial' : 'expired', daysLeft: Math.max(0, left), device, trialEnd: localDate(end.getTime()) }
+  const t0 = new Date(start + 'T12:00').getTime()
+  const tp = trialPlan(t0, new Date(today + 'T12:00').getTime(), LEGACY_FULL_DAYS)
+  const end = new Date(t0 + tp.total * dayMs)
+  return { state: tp.left > 0 ? 'trial' : 'expired', daysLeft: tp.left, device, trialEnd: localDate(end.getTime()), limited: tp.limited, fullLeft: tp.fullLeft }
 }
 
 export async function activate(code: string): Promise<{ ok: boolean; msg: string }> {

@@ -2,9 +2,11 @@ import JsBarcode from 'jsbarcode'
 import { db, isEan13, getSettings, money, dateOf, timeOf, type Sale, type Variant, type Product } from './db'
 import { electron, isAndroid, sharePdf } from './native'
 import { METHODS } from './shop'
+import { markHtml, stampCanvas } from './trial'
 
 /** الطباعة: ويندوز ← نافذة مخفية (مباشرة إلى الطابعة إن فُعّلت)، أندرويد ← PDF يُشارك، المتصفح ← نافذة الطباعة */
 async function printHtml(html: string, name = 'ModePro.pdf', widthMm = 80) {
+  html = markHtml(html)
   const n = electron()
   if (n) {
     const silent = !!(await db.kv.get('directPrint'))?.value
@@ -36,7 +38,7 @@ async function pdfFromHtml(html: string, name: string, widthMm: number) {
   await new Promise(r => setTimeout(r, 400))
   const body = d.body
   body.style.margin = '0'; body.style.padding = '3mm'; body.style.width = 'auto'
-  const canvas = await html2canvas(body, { scale: 2, backgroundColor: '#ffffff', width: px, windowWidth: px })
+  const canvas = stampCanvas(await html2canvas(body, { scale: 2, backgroundColor: '#ffffff', width: px, windowWidth: px }))
   f.remove()
   const hMm = (canvas.height / canvas.width) * widthMm
   const pdf = new jsPDF({ unit: 'mm', format: [widthMm, Math.max(hMm, 30)] })

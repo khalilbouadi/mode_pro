@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { db, getSettings, DEFAULT_SETTINGS } from './lib/db'
 import { useRoute, go, Toaster, Asker } from './components/ui'
+import { TrialGate, TrialBanner } from './components/TrialGate'
 import { licenseStatus, type LicenseStatus } from './lib/license'
 import { initSyncRole, startServer, startSyncLoop, onSyncState, syncNow, type SyncState } from './lib/sync'
 import { useIsOwner, useLock } from './lib/lock'
@@ -116,7 +117,7 @@ export default function App() {
   else if (page === 'register') body = <Register />
   else if (page === 'suppliers') body = <OwnerOnly><Suppliers /></OwnerOnly>
   else if (page === 'expenses') body = <OwnerOnly><Expenses /></OwnerOnly>
-  else if (page === 'reports') body = <OwnerOnly><Reports /></OwnerOnly>
+  else if (page === 'reports') body = <OwnerOnly><TrialGate title="التقارير" onLicense={() => go('settings')}><Reports /></TrialGate></OwnerOnly>
   else if (page === 'settings') body = <SettingsPage />
   else body = isOwner ? <Dashboard /> : <Pos />
 
@@ -205,7 +206,7 @@ export default function App() {
           )}
         </header>
 
-        <main className="flex-1 px-4 lg:px-6 py-5 pb-28 lg:pb-8 max-w-[1500px] w-full mx-auto">{body}</main>
+        <main className="flex-1 px-4 lg:px-6 py-5 pb-28 lg:pb-8 max-w-[1500px] w-full mx-auto"><div className="-mx-4 lg:-mx-6 -mt-5 mb-4"><TrialBanner onLicense={() => go('settings')} /></div>{body}</main>
       </div>
 
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-stone-line pb-[env(safe-area-inset-bottom)]">

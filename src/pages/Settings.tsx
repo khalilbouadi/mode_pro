@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { db, getSettings, saveSettings, dateOf, timeOf, DEFAULT_SETTINGS, SYNC_TABLES, type Settings, type User } from '../lib/db'
 import { licenseStatus, activate, type LicenseStatus } from '../lib/license'
+import { isLimited, LOCKED_MSG } from '../lib/trial'
 import { APP_VERSION, CONTACT_PHONE, waLink } from '../lib/brand'
 import { electron, isElectron, openUrl } from '../lib/native'
 import { setOwnerPin, useOwnerPinSet, hashPin, setWho, useLock, ownerLogout, useIsOwner, audit, AUDIT_KINDS } from '../lib/lock'
@@ -117,7 +118,7 @@ function LicenseSection() {
     <Section icon={<KeyRound size={18} />} title="الترخيص والتفعيل">
       <div className={`rounded-lg p-4 mb-4 ${st.state === 'licensed' ? 'bg-ok-bg' : st.state === 'trial' ? 'bg-gold-tint border border-gold/30' : 'bg-out-bg'}`}>
         <div className="font-semibold">{st.state === 'licensed' ? (st.via ? `مفعّل عبر حاسوب المحل («${st.name}»)` : `مفعّل باسم «${st.name}»`) : st.state === 'trial' ? 'الفترة التجريبية' : 'منتهٍ'}</div>
-        <div className="text-[13px] text-muted">{st.state === 'licensed' ? `صالح حتى ${st.expires} (${st.daysLeft} يوماً)` : st.state === 'trial' ? `بقي ${st.daysLeft} يوماً (حتى ${st.trialEnd})` : ''}</div>
+        <div className="text-[13px] text-muted">{st.state === 'licensed' ? `صالح حتى ${st.expires} (${st.daysLeft} يوماً)` : st.state === 'trial' ? `بقي ${st.daysLeft} يوماً (حتى ${st.trialEnd}) — ${st.limited ? 'وضع محدود: الوثائق تحمل علامة «نسخة تجريبية» والتقارير وربط الهواتف مقفلة' : `كل الميزات مفتوحة ${st.fullLeft ?? 0} يوماً، ثم وضع محدود`}` : ''}</div>
       </div>
       <div className="label">رقم هذا الجهاز</div>
       <div className="flex gap-2 mb-4"><div className="field flex items-center num font-semibold tracking-wider select-all" dir="ltr">{st.device}</div>
@@ -145,6 +146,7 @@ function ServerPanel() {
     return () => clearInterval(t)
   }, [])
   const pair = async (role: Phone['role']) => {
+    if (isLimited()) return toast(LOCKED_MSG, 'err')
     const code = await newPairCode(role)
     const url = `http://${info?.ips[0] || '192.168.1.2'}:${info?.port || SYNC_PORT}`
     setQr({ img: await QRCode.toDataURL(`MPSYNC|${url}|${code}`, { margin: 1, width: 280 }), code, url, role })
