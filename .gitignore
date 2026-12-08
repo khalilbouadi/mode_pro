@@ -5,3 +5,7 @@ release
 *.log
 .DS_Store
 tools/ModePro-License-Generator.html.bak
+
+promo-video/node_modules
+promo-video/out
+promo-video/final
