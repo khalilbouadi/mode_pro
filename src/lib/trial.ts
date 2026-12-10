@@ -6,19 +6,18 @@ import { useEffect, useState } from 'react'
  * - بعدها وحتى نهاية TRIAL_TOTAL يوماً: وضع محدود (علامة «نسخة تجريبية» على الوثائق
  *   المطبوعة وملفات PDF، وقفل بعض الميزات). إدخال البيانات والنسخة الاحتياطية متاحان دائماً.
  * - بعد TRIAL_TOTAL يوماً: القفل المعتاد.
- * من بدأت تجربته قبل HYBRID_FROM يحتفظ بأيامه الكاملة القديمة.
+ * القاعدة نفسها للجميع، حتى من بدأت تجربته قبل 6 ديسمبر (قرار 10 ديسمبر 2026).
  */
 export const FULL_DAYS = 5
 export const TRIAL_TOTAL = 30
-const HYBRID_FROM = new Date('2026-12-06T00:00:00').getTime()
 const DAY = 86400000
 
 export interface TrialPlan { total: number; fullDays: number; used: number; left: number; fullLeft: number; limited: boolean }
 
-/** start و now بالميلي ثانية؛ legacyFullDays: مدة التجربة الكاملة القديمة لهذا التطبيق */
-export function trialPlan(start: number, now: number, legacyFullDays: number): TrialPlan {
-  const fullDays = start < HYBRID_FROM ? Math.max(legacyFullDays, FULL_DAYS) : FULL_DAYS
-  const total = Math.max(TRIAL_TOTAL, fullDays)
+/** start و now بالميلي ثانية؛ _legacyFullDays لم يعد مستعملاً (أُبقي للتوافق) */
+export function trialPlan(start: number, now: number, _legacyFullDays = 0): TrialPlan {
+  const fullDays = FULL_DAYS
+  const total = TRIAL_TOTAL
   const used = Math.max(0, Math.floor((now - start) / DAY))
   const left = Math.max(0, Math.ceil((start + total * DAY - now) / DAY))
   const fullLeft = Math.max(0, Math.ceil((start + fullDays * DAY - now) / DAY))
