@@ -4,6 +4,7 @@ import { Truck, Plus, Search, PackagePlus, Wallet, Undo2, Ban, Phone, X, Boxes }
 import { db, money, dateOf, type ID, type Purchase, type PurchaseLine, type Supplier, type Product } from '../lib/db'
 import { useCatalog, type Catalog, findByCode } from '../lib/shop'
 import { savePurchase, voidPurchase, supplierBalances, paySupplier } from '../lib/biz'
+import { normCode } from '../lib/scanner'
 import { Modal, toast, Empty, Stat, ProductImage, ask } from '../components/ui'
 import { Editor } from './Stock'
 
@@ -82,7 +83,7 @@ function NewPurchase({ c, supplier, mode, onClose }: { c: Catalog; supplier?: Su
   }
   const scan = (e: React.FormEvent) => {
     e.preventDefault()
-    const v = findByCode(c, q.trim())
+    const v = findByCode(c, normCode(q))
     const p = v && c.prodById.get(v.productId)
     if (p) setPick(p)
   }

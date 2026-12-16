@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   Plus, Search, Pencil, Tag, Boxes, Wallet, TriangleAlert, Shirt, Minus, Camera, X, Archive, History, Printer,
@@ -7,7 +7,8 @@ import { db, money, num, nextBarcode, nextSku, SIZE_PRESETS, COLOR_PRESETS, DEFA
 import { useCatalog, productStock, levelOf, saveProduct, setVariantQty, addStock, barcodeTaken, type Catalog, findByCode } from '../lib/shop'
 import Scanner from '../components/Scanner'
 import { ScanBarcode } from 'lucide-react'
-import { isAndroid } from '../lib/native'
+import { useScanner, normCode } from '../lib/scanner'
+import { beep } from '../lib/sound'
 import { printLabels, barcodeSvg } from '../lib/print'
 import { Modal, ProductImage, StockPill, Stat, toast, resizeImage, Empty, ask } from '../components/ui'
 import { useIsOwner } from '../lib/lock'
@@ -274,17 +275,17 @@ export function Editor({ c, product, onClose, initialBarcode, onSaved }: { c: Ca
               <button type="button" onClick={() => setBc(b => Object.fromEntries(Object.entries(b).filter(([k]) => !keys.includes(k))))} className="h-9 rounded-lg px-3 text-[13px] text-out-fg hover:bg-out-bg">مسح</button>
             </div>
           </div>
-          <div className="text-[12px] text-umber mb-2">لكل مقاس: امسح باركود المصنع بالقارئ{isAndroid() ? ' أو الكاميرا' : ''}، أو اكتبه، أو ولّده. الخانة الفارغة تأخذ باركوداً داخلياً EAN-13 تلقائياً عند الحفظ.</div>
+          <div className="text-[12px] text-umber mb-2">لكل مقاس: امسح باركود المصنع بالقارئ أو الكاميرا، أو اكتبه، أو ولّده. الخانة الفارغة تأخذ باركوداً داخلياً EAN-13 تلقائياً عند الحفظ.</div>
           <div className="rounded-lg border border-stone-line divide-y divide-stone-line">
             {keyRows.map(({ s, cn, k }, i) => (
               <div key={k} className="p-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="w-20 shrink-0 text-[14px]"><b className="num">{s}</b>{cn && <span className="text-umber text-[12px]"> · {cn}</span>}</span>
                   <input data-bc={i} className="field h-10 num flex-1 min-w-[150px]" dir="ltr" placeholder="امسح أو اكتب — فارغ = تلقائي"
-                    value={bc[k] ?? ''} onChange={e => setBc({ ...bc, [k]: e.target.value.replace(/\s/g, '') })}
+                    value={bc[k] ?? ''} onChange={e => setBc({ ...bc, [k]: normCode(e.target.value) })}
                     onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (document.querySelector(`[data-bc="${Math.min(i + 1, keyRows.length - 1)}"]`) as HTMLInputElement | null)?.focus() } }} />
                   <div className="flex gap-1">
-                    {isAndroid() && <button type="button" title="بالكاميرا" onClick={() => setScanKey(k)} className="w-10 h-10 rounded-lg bg-sc-low grid place-items-center"><Camera size={17} /></button>}
+                    {<button type="button" title="بالكاميرا" onClick={() => setScanKey(k)} className="w-10 h-10 rounded-lg bg-sc-low grid place-items-center"><Camera size={17} /></button>}
                     <button type="button" title="توليد EAN-13" onClick={() => genEan(k)} className="h-10 px-2.5 rounded-lg bg-sc-low text-[12px] hover:bg-sc">EAN-13</button>
                     <button type="button" title="توليد من SKU" onClick={() => genSku(k)} className="h-10 px-2.5 rounded-lg bg-sc-low text-[12px] hover:bg-sc">SKU</button>
                     <button type="button" title="باركود إضافي" onClick={() => setAltOpen(o => ({ ...o, [k]: !o[k] }))} className={`w-10 h-10 rounded-lg grid place-items-center ${altOpen[k] || alts[k] ? 'bg-gold-tint text-gold-text' : 'bg-sc-low'}`}><Plus size={16} /></button>
@@ -301,7 +302,7 @@ export function Editor({ c, product, onClose, initialBarcode, onSaved }: { c: Ca
           <div className="text-[12px] text-umber mt-1.5">بقارئ الباركود: اضغط على أول خانة وامسح المقاسات بالترتيب، ينتقل المؤشر وحده إلى الخانة التالية. في الكاشير: <b className="num">3*الباركود</b> يضيف 3 قطع.</div>
         </div>
       )}
-      <Scanner open={!!scanKey} onClose={() => setScanKey(null)} onResult={t => { if (scanKey) setBc(b => ({ ...b, [scanKey]: t.trim() })); setScanKey(null) }} />
+      <Scanner open={!!scanKey} onClose={() => setScanKey(null)} onResult={t => { if (scanKey) setBc(b => ({ ...b, [scanKey]: t.trim() })); setScanKey(null) }} hint="وجّه الكاميرا إلى باركود هذا المقاس" />
     </Modal>
   )
 }
@@ -366,6 +367,9 @@ export default function Stock() {
   const [labelsPid, setLabelsPid] = useState<string | null>(null)
   useEffect(() => { if (labelsPid && c?.prodById.has(labelsPid)) { setLabels(c.prodById.get(labelsPid)!); setLabelsPid(null) } }, [labelsPid, c])
   const [moves, setMoves] = useState<Product | null>(null)
+  // قارئ الباركود في أي مكان من الصفحة: يفتح القطعة (لإضافة كمية) أو قطعة جديدة بالرمز
+  const onScanRef = useRef<(code: string) => void>(() => {})
+  useScanner(code => onScanRef.current(code), !edit && !adj && !labels && !moves && !bcOpen && !bcCam)
   useEffect(() => {
     sessionStorage.removeItem('mp_q')
     const h = () => { setQ(sessionStorage.getItem('mp_q') || ''); sessionStorage.removeItem('mp_q') }
@@ -387,18 +391,22 @@ export default function Stock() {
 
   if (!c || !stats) return null
   const onBarcode = (raw: string) => {
-    const code = raw.trim()
+    const code = normCode(raw)
     if (!code) return
     setBcOpen(false)
     const v = findByCode(c, code)
     if (v && c.prodById.has(v.productId)) {
+      beep.ok()
       toast(`موجودة: ${c.prodById.get(v.productId)!.name} — ${v.size}. أضف الكمية`)
       setAdj(v)
       return
     }
+    beep.bad()
     setNewBc(code)
     setEdit('new')
   }
+  onScanRef.current = onBarcode
+
   const cats = [...new Set(c.products.map(p => p.category))]
   const term = q.trim().toLowerCase()
   const variantsOf = (p: Product) => (c.byProduct.get(p.id!) || []).filter(v => p.sizes.includes(v.size))
@@ -501,10 +509,10 @@ export default function Stock() {
         onSaved={async (pid, isNew) => { if (isNew && await ask('طباعة ملصقات الباركود لهذه القطعة الآن؟')) setLabelsPid(pid) }} />}
       <Modal open={bcOpen} onClose={() => setBcOpen(false)} title="إضافة قطعة بالباركود">
         <form onSubmit={e => { e.preventDefault(); onBarcode(bcText) }} className="space-y-3">
-          <div className="text-[13px] text-umber">امسح باركود القطعة بالقارئ{isAndroid() ? ' أو بالكاميرا' : ''}. إن كانت موجودة تُضاف كمية لها، وإلا تُنشأ قطعة جديدة بهذا الباركود.</div>
+          <div className="text-[13px] text-umber">امسح باركود القطعة بالقارئ أو بالكاميرا. إن كانت موجودة تُضاف كمية لها، وإلا تُنشأ قطعة جديدة بهذا الباركود.</div>
           <div className="flex gap-2">
-            <input autoFocus className="field num text-[16px] h-12" dir="ltr" placeholder="الباركود" value={bcText} onChange={e => setBcText(e.target.value.replace(/\s/g, ''))} />
-            {isAndroid() && <button type="button" onClick={() => setBcCam(true)} className="btn-soft h-12 w-12 px-0 shrink-0"><Camera size={19} /></button>}
+            <input autoFocus className="field num text-[16px] h-12" dir="ltr" placeholder="الباركود" value={bcText} onChange={e => setBcText(normCode(e.target.value))} />
+            {<button type="button" onClick={() => setBcCam(true)} className="btn-soft h-12 w-12 px-0 shrink-0"><Camera size={19} /></button>}
           </div>
           <button className="btn-dark w-full" disabled={!bcText}>متابعة</button>
         </form>

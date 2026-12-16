@@ -10,6 +10,8 @@ import { cart, useCart } from '../lib/cart'
 import { printReceipt } from '../lib/print'
 import { Modal, ProductImage, StockPill, toast, go, Empty, ask } from '../components/ui'
 import Scanner from '../components/Scanner'
+import { useScanner, normCode } from '../lib/scanner'
+import { beep } from '../lib/sound'
 import { syncSoon } from '../lib/sync'
 import { useIsOwner } from '../lib/lock'
 import { Camera } from 'lucide-react'
@@ -294,6 +296,9 @@ export default function Pos() {
   const [cam, setCam] = useState(false)
   const held = useLiveQuery(() => db.held.orderBy('at').reverse().toArray(), []) || []
   const input = useRef<HTMLInputElement>(null)
+  // قارئ الباركود (USB أو لاسلكي): يلتقط في أي مكان من الشاشة، مثل CommercePro
+  const onScan = useRef<(code: string) => void>(() => {})
+  useScanner(code => onScan.current(code), !cam && !sheet && !doneSale && !heldOpen)
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'F2') { e.preventDefault(); input.current?.focus() } }
@@ -311,31 +316,42 @@ export default function Pos() {
   const term = q.trim()
   const shown = c.products.filter(p => (!cat || p.category === cat) && (!term || p.name.includes(term) || p.sku.toLowerCase().includes(term.toLowerCase()) || (p.material || '').includes(term)))
 
-  const scan = (e?: React.FormEvent, raw?: string) => {
-    e?.preventDefault()
-    let code = (raw ?? term).replace(/\s/g, '')
-    if (!code) return
-    // 3*باركود ← ثلاث قطع
+  /** إضافة قطعة بالباركود (أو 3*باركود): true إن عُرف الرمز */
+  const addCode = (raw: string): boolean => {
+    let code = normCode(raw)
     let mult = 1
     const mm = code.match(/^(\d{1,3})[*xX×](.+)$/)
     if (mm) { mult = Math.max(1, Number(mm[1])); code = mm[2] }
     const v = findByCode(c, code)
-    if (!v) {
-      if (shown.length > 0) return
-      if (/^\d{6,14}$/.test(code) && isOwner) {
-        ask(`الباركود ${code} غير مسجّل. إضافة قطعة جديدة بهذا الباركود؟`).then(ok => { if (ok) { sessionStorage.setItem('mp_newbc', code); go('stock') } })
-        setQ('')
-      } else toast('لا توجد قطعة بهذا الرمز', 'err')
-      return
-    }
+    if (!v) return false
     const p = c.prodById.get(v.productId)
-    if (!p) return toast('هذه القطعة مؤرشفة', 'err')
+    if (!p) { beep.bad(); toast('هذه القطعة مؤرشفة', 'err'); return true }
     const have = c.stock.get(v.id!) || 0
-    const inCart = st.lines.find(l => l.variantId === v.id)?.qty || 0
-    if (inCart + mult > have) return toast(have - inCart > 0 ? `بقي ${have - inCart} فقط من المقاس ${v.size}` : `نفد المقاس ${v.size}`, 'err')
+    const inCart = cart.get().lines.find(l => l.variantId === v.id)?.qty || 0
+    if (inCart + mult > have) { beep.bad(); toast(have - inCart > 0 ? `بقي ${have - inCart} فقط من المقاس ${v.size}` : `نفد المقاس ${v.size}`, 'err'); return true }
     cart.add(v.id!, p.price, mult)
-    toast(`أُضيف: ${p.name} — ${v.size}${mult > 1 ? ' ×' + mult : ''}`)
-    setQ('')
+    beep.ok()
+    toast(`أُضيف: ${p.name} — ${v.size}${v.color ? ' ' + v.color : ''}${mult > 1 ? ' ×' + mult : ''}`)
+    return true
+  }
+  /** رمز غير مسجّل: صاحب المحل يُعرض عليه إضافة القطعة بهذا الباركود */
+  const unknownCode = (raw: string) => {
+    const code = normCode(raw).replace(/^\d{1,3}[*xX×]/, '')
+    beep.bad()
+    if (isOwner) {
+      ask(`الباركود ${code} غير مسجّل. إضافة قطعة جديدة بهذا الباركود؟`).then(ok => { if (ok) { sessionStorage.setItem('mp_newbc', code); go('stock') } })
+    } else toast(`الباركود ${code} غير مسجّل — اطلب من صاحب المحل إضافة القطعة`, 'err')
+  }
+  onScan.current = code => { if (!addCode(code)) unknownCode(code) }
+
+  const scan = (e?: React.FormEvent) => {
+    e?.preventDefault()
+    if (!term) return
+    if (addCode(term)) { setQ(''); return }
+    if (shown.length > 0) return // بحث بالاسم
+    const code = normCode(term)
+    if (/^(\d{1,3}[*xX×])?[A-Za-z0-9-]{4,}$/.test(code)) { unknownCode(code); setQ('') }
+    else toast('لا توجد قطعة بهذا الاسم أو الرمز', 'err')
   }
 
   const lines = st.lines.filter(l => c.byId.has(l.variantId))
@@ -359,13 +375,13 @@ export default function Pos() {
         <form onSubmit={scan} className="card p-2 flex items-center gap-2">
           <div className="relative flex-1">
             <ScanBarcode size={20} className="absolute start-3 top-1/2 -translate-y-1/2 text-umber" />
-            <input ref={input} value={q} onChange={e => setQ(e.target.value)} autoFocus
+            <input ref={input} value={q} onChange={e => setQ(e.target.value)}
               className="w-full h-11 bg-sc-low rounded ps-11 pe-12 text-[14px] outline-none focus:bg-white focus:shadow-[0_0_0_1.5px_#0284C7]"
-              placeholder="امسح الباركود، أو اكتب اسم القطعة / SKU" />
+              placeholder="ابحث بالاسم أو SKU — القارئ يعمل في أي وقت" />
             {q ? <button type="button" onClick={() => setQ('')} className="absolute end-3 top-1/2 -translate-y-1/2 text-umber"><X size={16} /></button>
               : <kbd className="hidden md:block absolute end-3 top-1/2 -translate-y-1/2 text-[11px] bg-sc px-1.5 rounded text-umber">F2</kbd>}
           </div>
-          <button type="button" onClick={() => setCam(true)} className="btn-soft h-11 w-11 px-0 lg:hidden" title="المسح بالكاميرا"><Camera size={19} /></button>
+          <button type="button" onClick={() => setCam(true)} className="btn-soft h-11 px-3" title="المسح بالكاميرا"><Camera size={19} /><span className="hidden md:inline">الكاميرا</span></button>
           <button className="btn-dark h-11 w-11 px-0 md:w-auto md:px-4"><Search size={18} /><span className="hidden md:inline">بحث</span></button>
         </form>
         <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -413,7 +429,8 @@ export default function Pos() {
         )}
       </Modal>
 
-      <Scanner open={cam} onClose={() => setCam(false)} onResult={t => { setCam(false); scan(undefined, t) }} />
+      <Scanner open={cam} continuous title="مسح الباركود بالكاميرا" hint="كل قطعة تُمسح تُضاف إلى السلة، والنافذة تبقى مفتوحة للقطعة التالية"
+        onClose={() => setCam(false)} onResult={t => { if (!addCode(t)) { setCam(false); unknownCode(t) } }} />
       <Modal open={heldOpen} onClose={() => setHeldOpen(false)} title="السلال المعلّقة">
         {held.map(h => (
           <div key={h.id} className="flex items-center gap-3 py-3 border-b border-stone-line last:border-0">

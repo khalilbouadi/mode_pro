@@ -1,5 +1,5 @@
 // ModePro — حاسوب ويندوز: النافذة، خادم المزامنة، الطباعة، النسخ التلقائي، التحديث التلقائي
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, session } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
@@ -139,6 +139,9 @@ function setupUpdater() {
 ipcMain.handle('mp-update-state', () => upd)
 
 app.whenReady().then(() => {
+  // الكاميرا (مسح الباركود و QR) — مثل CommercePro
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(['media', 'fullscreen', 'clipboard-sanitized-write'].includes(permission)))
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => ['media', 'fullscreen', 'clipboard-sanitized-write'].includes(permission))
   createWindow()
   setupUpdater()
 })

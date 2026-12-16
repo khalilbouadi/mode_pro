@@ -4,6 +4,7 @@ import { ArrowRight, ArrowLeftRight, Search, Minus, Plus, X, Undo2, RefreshCw, P
 import { db, money, localDate, addDays, type PayMethod, type Sale, type SaleLine } from '../lib/db'
 import { useCatalog, returnedFrom, returnOrExchange, type CartLine, type Catalog, findByCode } from '../lib/shop'
 import { printReceipt } from '../lib/print'
+import { normCode } from '../lib/scanner'
 import { go, toast, Modal, ProductImage, Empty } from '../components/ui'
 import { SaleCard } from './Sales'
 import { syncSoon } from '../lib/sync'
@@ -19,7 +20,7 @@ function PickSale() {
   const shown = recent.sort((a, b) => b.at - a.at).filter(s => !term || s.no.includes(term) || (s.customerName || '').includes(term) || s.lines.some(l => l.name.includes(term)))
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    const s = await db.sales.where('no').equals(term).first()
+    const s = await db.sales.where('no').equals(normCode(term)).first()
     if (!s) return toast('لا توجد فاتورة بهذا الرقم', 'err')
     if (s.kind !== 'sale' || s.status !== 'done') return toast('اختر فاتورة بيع غير ملغاة', 'err')
     go('exchange/' + s.id)
@@ -49,7 +50,7 @@ function ItemPicker({ c, open, onClose, onPick, preferProduct, preferColor }: { 
   const list = c.products.filter(x => !q || x.name.includes(q) || x.sku.includes(q))
   const scan = (e: React.FormEvent) => {
     e.preventDefault()
-    const v = findByCode(c, q.trim())
+    const v = findByCode(c, normCode(q))
     if (v && c.prodById.has(v.productId)) { if ((c.stock.get(v.id!) || 0) > 0) onPick(v.id!); else toast('هذا المقاس نفد', 'err') }
   }
   return (

@@ -29,6 +29,9 @@ if 'android.permission.CAMERA' not in m:
     m = m.replace('<application', '<uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n\n    <application', 1)
 if 'usesCleartextTraffic' not in m:
     m = m.replace('<application', '<application\n        android:usesCleartextTraffic="true"', 1)
+# ماسح Google للباركود (ML Kit): تنزيل الوحدة تلقائياً مع التطبيق
+if 'com.google.mlkit.vision.DEPENDENCIES' not in m:
+    m = m.replace('</application>', '    <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui"/>\n    </application>', 1)
 open(mf, 'w', encoding='utf-8').write(m)
 
 # الأيقونات المولَّدة مسبقاً في build/icons/
