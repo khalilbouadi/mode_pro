@@ -43,10 +43,28 @@ jobs:
           FP=$($APKSIGNER verify --print-certs ModePro.apk | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
           echo "cert: $FP"
           test "$FP" = "a4d8fbe5ccdc600838861f149d5a5f1dc0334d010ca260e287ec66cb93a9fb41"
-      - uses: actions/upload-artifact@v4
-        with: { name: apk, path: ModePro.apk }
+      # نشر مباشر في الإصدار (بدون تخزين مؤقت للملفات: حصة GitHub ممتلئة)
+      - name: Release (this repo)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: ModePro v${{ env.VERSION }}
+          files: ModePro.apk
+      - name: Public release (auto-update)
+        if: ${{ env.HAS_TOKEN == 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: khalilbouadi/modepro_releases
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: v${{ env.VERSION }}
+          name: ModePro v${{ env.VERSION }}
+          make_latest: true
+          files: ModePro.apk
+    env:
+      HAS_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
 
   windows:
+    needs: android   # الإصدار يُنشأ أولاً من وظيفة أندرويد
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,35 +80,18 @@ jobs:
       - name: Build installer
         run: npx electron-builder --win nsis --publish never
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: win
-          path: |
-            release/*.exe
-            release/*.blockmap
-            release/latest.yml
-
-  release:
-    needs: [android, windows]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { path: out }
       - name: Files
-        run: |
-          mkdir -p out/fixed
-          cp out/win/ModePro-Setup-*.exe out/fixed/ModePro-Setup.exe
-          ls -la out/*
+        shell: bash
+        run: cp release/ModePro-Setup-*.exe release/ModePro-Setup.exe
       - name: Release (this repo)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
           name: ModePro v${{ env.VERSION }}
           files: |
-            out/apk/ModePro.apk
-            out/win/*.exe
-            out/win/*.blockmap
-            out/win/latest.yml
+            release/ModePro-Setup-*.exe
+            release/*.blockmap
+            release/latest.yml
       - name: Public release (auto-update)
         if: ${{ env.HAS_TOKEN == 'true' }}
         uses: softprops/action-gh-release@v2
@@ -101,10 +102,9 @@ jobs:
           name: ModePro v${{ env.VERSION }}
           make_latest: true
           files: |
-            out/apk/ModePro.apk
-            out/fixed/ModePro-Setup.exe
-            out/win/*.exe
-            out/win/*.blockmap
-            out/win/latest.yml
+            release/ModePro-Setup.exe
+            release/ModePro-Setup-*.exe
+            release/*.blockmap
+            release/latest.yml
     env:
       HAS_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
