@@ -58,6 +58,7 @@ export function barcodeSvg(text: string, format: 'CODE128' | 'EAN13' | 'auto' = 
   return svg.outerHTML
 }
 
+const ORN = `<div style="text-align:center;line-height:1;margin:3px 0"><svg width='9' height='9' viewBox='0 0 24 24' style='vertical-align:middle'><path fill='#000' d='M12 1l2.6 4.7L19.8 4.2l-1.5 5.2L23 12l-4.7 2.6 1.5 5.2-5.2-1.5L12 23l-2.6-4.7-5.2 1.5 1.5-5.2L1 12l4.7-2.6L4.2 4.2l5.2 1.5z'/><circle cx='12' cy='12' r='3.2' fill='#fff'/></svg> <svg width='12' height='12' viewBox='0 0 24 24' style='vertical-align:middle'><path fill='#000' d='M12 1l2.6 4.7L19.8 4.2l-1.5 5.2L23 12l-4.7 2.6 1.5 5.2-5.2-1.5L12 23l-2.6-4.7-5.2 1.5 1.5-5.2L1 12l4.7-2.6L4.2 4.2l5.2 1.5z'/><circle cx='12' cy='12' r='3.2' fill='#fff'/></svg> <svg width='9' height='9' viewBox='0 0 24 24' style='vertical-align:middle'><path fill='#000' d='M12 1l2.6 4.7L19.8 4.2l-1.5 5.2L23 12l-4.7 2.6 1.5 5.2-5.2-1.5L12 23l-2.6-4.7-5.2 1.5 1.5-5.2L1 12l4.7-2.6L4.2 4.2l5.2 1.5z'/><circle cx='12' cy='12' r='3.2' fill='#fff'/></svg></div>`
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 
 const KIND_TITLE: Record<Sale['kind'], string> = { sale: 'تذكرة بيع', return: 'وصل إرجاع', exchange: 'وصل استبدال' }
@@ -78,7 +79,7 @@ export async function printReceipt(sale: Sale) {
     hr { border: 0; border-top: 1px dashed #000; margin: 6px 0 } .tot td { font-size: 15px; font-weight: 700 }
     .meta td:last-child { text-align: left } svg { max-width: 100% }
   </style></head><body>
-    <div class="c"><h1>${esc(s.shopName)}</h1><div class="tag">${esc(s.shopTag)}</div>
+    <div class="c">${s.logo ? `<img src="${s.logo}" style="max-width:45%;max-height:60px;object-fit:contain;filter:grayscale(1);mix-blend-mode:multiply;margin-bottom:2px">` : ''}<h1>${esc(s.shopName)}</h1>${ORN}<div class="tag">${esc(s.shopTag)}</div>
     ${s.address ? `<div class="tag">${esc(s.address)}</div>` : ''}${s.phone ? `<div class="tag">الهاتف: ${esc(s.phone)}</div>` : ''}
     ${s.rc || s.nif ? `<div class="tag">${s.rc ? 'RC: ' + esc(s.rc) : ''} ${s.nif ? 'NIF: ' + esc(s.nif) : ''}</div>` : ''}</div>
     <div class="box">${KIND_TITLE[sale.kind]} رقم ${esc(sale.no)}${sale.status === 'void' ? ' — ملغى' : ''}</div>
@@ -98,7 +99,7 @@ export async function printReceipt(sale: Sale) {
       ${sale.credit < 0 ? `<tr><td>خُصم من الدين</td><td class="amt">${money(-sale.credit)}</td></tr>` : ''}
     </table><hr>
     <div class="c">${barcodeSvg(sale.no)}</div>
-    <div class="c tag" style="margin-top:6px">${esc(s.footer)}</div>
+    ${ORN}<div class="c" style="font-size:14px;font-weight:700;margin-top:2px">${esc(s.footer)}</div>
   </body></html>`
   await printHtml(html, `ticket-${sale.no}.pdf`)
 }

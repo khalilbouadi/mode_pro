@@ -129,7 +129,7 @@ export default function App() {
 
   return (
     <div className="min-h-full lg:flex">
-      <aside className="hidden lg:flex fixed inset-y-0 start-0 w-[264px] bg-gradient-to-b from-[#0A1D31] via-[#0F2942] to-[#1D3F63] text-white flex-col p-5 z-30 overflow-y-auto no-scrollbar">
+      <aside className="hidden lg:flex fixed inset-y-0 start-0 w-[264px] bg-gradient-to-b from-[#0A1D31] via-[#0F2942] to-[#1D3F63] text-white flex-col p-5 z-30 overflow-y-auto no-scrollbar pattern">
         <div className="flex items-center gap-3 pb-5">
           <Logo dark />
           <div className="min-w-0">
@@ -144,7 +144,7 @@ export default function App() {
             if (locked && n.key === '') return null
             return (
               <button key={n.key} onClick={() => go(n.key)}
-                className={`flex items-center gap-3 px-4 h-11 rounded-lg text-[14.5px] transition-colors ${on ? 'bg-white/[0.1] text-white' : 'text-white/60 hover:text-white hover:bg-white/[0.05]'}`}>
+                className={`flex items-center gap-3 px-4 h-11 rounded-lg text-[14.5px] transition-colors ${on ? 'bg-white/[0.1] text-white nav-on' : 'text-white/60 hover:text-white hover:bg-white/[0.05]'}`}>
                 <n.icon size={18} strokeWidth={1.6} className={on ? 'text-gold' : ''} />
                 <span className="whitespace-nowrap">{n.full}</span>
                 {n.key === 'stock' && lowCount > 0 && <span className="ms-auto pill bg-out text-white">{lowCount}</span>}

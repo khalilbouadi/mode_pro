@@ -4,11 +4,11 @@ export default {
   theme: {
     extend: {
       colors: {
-        canvas: '#F6F7F9',
+        canvas: '#F6F3EC',
         ink: { DEFAULT: '#0F2942', soft: '#1D3F63', side: '#0A1D31' },
         gold: { DEFAULT: '#0284C7', deep: '#0369A1', tint: '#F0F9FF', soft: '#BAE6FD', text: '#075985' },
         umber: '#78716C',
-        stone: { line: '#E7E5E4', mid: '#D6D3D1', fill: '#F5F5F4', photo: '#F3F2EE' },
+        stone: { line: '#E6E0CF', mid: '#D6D3D1', fill: '#F5F5F4', photo: '#F3F2EE' },
         sc: { low: '#F4F3F1', DEFAULT: '#EFEEEB', high: '#E9E8E5', top: '#E3E2E0' },
         muted: '#45464C',
         ok: { DEFAULT: '#047857', bg: '#ECFDF5', fg: '#047857' },

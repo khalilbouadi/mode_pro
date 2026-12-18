@@ -299,6 +299,7 @@ export interface Settings {
   nif: string
   rc: string
   footer: string
+  logo?: string // شعار المحل على التذكرة
   tva: number // 0 = لا تظهر
   cashier: string
   minStockDefault: number

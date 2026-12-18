@@ -13,7 +13,7 @@ import { electron, isElectron, openUrl } from '../lib/native'
 import { setOwnerPin, useOwnerPinSet, hashPin, setWho, useLock, ownerLogout, useIsOwner, audit, AUDIT_KINDS } from '../lib/lock'
 import { exportBackup, restoreBackup } from '../lib/backup'
 import { getLink, listPhones, newPairCode, revokePhone, pairWith, parsePairQr, unlink, syncNow, onSyncState, SYNC_PORT, type Phone, type SyncState, type Link } from '../lib/sync'
-import { toast, ask, Modal } from '../components/ui'
+import { toast, ask, Modal, resizeImage } from '../components/ui'
 import Scanner from '../components/Scanner'
 import { OwnerOnly } from '../components/Gates'
 
@@ -45,6 +45,13 @@ function ShopSection() {
         {F('rc', 'السجل التجاري RC (اختياري)')}{F('nif', 'NIF (اختياري)')}
         {F('tva', 'نسبة TVA % (0 = لا تظهر)', { numeric: true })}{F('minStockDefault', 'حد التنبيه الافتراضي', { numeric: true })}
         {F('footer', 'عبارة أسفل التذكرة', { wide: true })}
+        <div className="sm:col-span-2"><label className="label">شعار المحل (يُطبع أعلى التذكرة)</label>
+          <div className="flex items-center gap-3">
+            <div className="w-14 h-14 rounded-lg border border-stone-line bg-stone-fill grid place-items-center overflow-hidden">{s.logo ? <img src={s.logo} alt="" className="w-full h-full object-contain" /> : <span className="text-[11px] text-umber">لا شعار</span>}</div>
+            <label className="btn-line cursor-pointer">اختيار صورة<input type="file" accept="image/*" hidden onChange={async e => { const f = e.target.files?.[0]; if (f) setS({ ...s, logo: await resizeImage(f, 300) }) }} /></label>
+            {s.logo && <button type="button" className="text-[13px] text-out font-semibold" onClick={() => setS({ ...s, logo: undefined })}>حذف</button>}
+          </div>
+        </div>
       </div>
       <button className="btn-dark mt-4" onClick={async () => { await saveSettings(s); toast('حُفظت الإعدادات') }}><Save size={16} /> حفظ</button>
     </Section>

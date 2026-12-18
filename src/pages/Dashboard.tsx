@@ -6,6 +6,9 @@ import { go, Stat, ProductImage, StockPill } from '../components/ui'
 
 const CAT_COLORS = ['#0F2942', '#0284C7', '#047857', '#7DD3FC', '#64748B', '#CBD5E1']
 
+/** التاريخ الهجري (تقويم أم القرى) */
+const hijri = () => { try { return new Intl.DateTimeFormat('ar-DZ-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()) } catch { return '' } }
+
 export default function Dashboard() {
   const c = useCatalog()
   const settings = useLiveQuery(getSettings) || DEFAULT_SETTINGS
@@ -44,7 +47,7 @@ export default function Dashboard() {
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="text-[12px] text-gold-deep font-medium flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-gold" />{longDate()}</div>
+          <div className="text-[12px] text-gold-deep font-medium flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-gold" />{longDate()}{hijri() && <span className="text-umber font-normal">• {hijri()}</span>}</div>
           <h1 className="text-[26px] md:text-[30px] font-semibold tracking-tight text-ink mt-1">{hello}، {settings.cashier}</h1>
           <p className="text-[14px] text-umber">ملخص أداء {settings.shopName} اليوم</p>
         </div>
