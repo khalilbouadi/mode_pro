@@ -6,6 +6,7 @@ import { useCatalog, returnedFrom, returnOrExchange, type CartLine, type Catalog
 import { printReceipt } from '../lib/print'
 import { normCode } from '../lib/scanner'
 import { go, toast, Modal, ProductImage, Empty } from '../components/ui'
+import { rank } from '../components/Suggest'
 import { SaleCard } from './Sales'
 import { syncSoon } from '../lib/sync'
 
@@ -47,7 +48,7 @@ function ItemPicker({ c, open, onClose, onPick, preferProduct, preferColor }: { 
   const [color, setColor] = useState('')
   useEffect(() => { if (open) { setPid(preferProduct); setQ(''); setColor(preferColor ?? c.prodById.get(preferProduct!)?.colors[0]?.name ?? '') } }, [open, preferProduct, preferColor, c])
   const p = pid ? c.prodById.get(pid) : undefined
-  const list = c.products.filter(x => !q || x.name.includes(q) || x.sku.includes(q))
+  const list = q.trim() ? rank(c.products, q, p => [{ text: p.name }, { text: p.sku, code: true }, { text: p.category }, { text: p.material }], p => p.name, 40) : c.products
   const scan = (e: React.FormEvent) => {
     e.preventDefault()
     const v = findByCode(c, normCode(q))

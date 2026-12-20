@@ -11,6 +11,7 @@ import { useScanner, normCode } from '../lib/scanner'
 import { beep } from '../lib/sound'
 import { printLabels, barcodeSvg } from '../lib/print'
 import { Modal, ProductImage, StockPill, Stat, toast, resizeImage, Empty, ask } from '../components/ui'
+import { SuggestInput, rank, score } from '../components/Suggest'
 import { useIsOwner } from '../lib/lock'
 
 type Filter = 'all' | 'ok' | 'low' | 'out'
@@ -175,13 +176,19 @@ export function Editor({ c, product, onClose, initialBarcode, onSaved }: { c: Ca
       const other = await barcodeTaken(code, mine?.id)
       if (other) return toast(`الباركود ${code} مستعمل لـ «${other}»`, 'err')
     }
+    const ref = sku.trim()
+    if (!isNew && !ref) return toast('اكتب مرجع القطعة', 'err')
+    if (ref) {
+      const dup = c.products.find(x => x.id !== p0?.id && (x.sku || '').toLowerCase() === ref.toLowerCase())
+      if (dup) return toast(`المرجع ${ref} مستعمل لـ «${dup.name}»`, 'err')
+    }
     const pid = await saveProduct({
       id: p0?.id, name: f.name.trim(), category: f.category.trim() || 'أخرى', material: f.material.trim(),
       price: Number(f.price), cost: Number(f.cost) || 0, minStock: Number(f.minStock) || 0, image: f.image,
       sizes, colors,
       barcodes: Object.fromEntries(Object.entries(bc).filter(([, v]) => v.trim())),
       alts: Object.fromEntries(keys.map(k => [k, (alts[k] || '').split(/[,،\s]+/).map(x => x.trim()).filter(Boolean)])),
-      sku: sku || undefined,
+      sku: ref || undefined,
       qty: Object.fromEntries(Object.entries(qty).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v) || 0])),
     })
     toast(isNew ? 'أُضيفت القطعة بمقاساتها' : 'حُفظت التعديلات')
@@ -207,6 +214,7 @@ export function Editor({ c, product, onClose, initialBarcode, onSaved }: { c: Ca
         </label>
         <div className="grid grid-cols-2 gap-3 content-start">
           <div className="col-span-2"><label className="label">اسم القطعة</label><input className="field" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="مثال: حذاء كعب جلد إيطالي" /></div>
+          <div><label className="label">المرجع (Référence)</label><input className="field num" dir="ltr" value={sku} onChange={e => setSku(e.target.value.replace(/\s+/g, ' ').trimStart())} placeholder={isNew ? 'يُولَّد تلقائياً إن تُرك فارغاً' : ''} /></div>
           <div><label className="label">الصنف</label><input className="field" list="cats" value={f.category} onChange={e => setF({ ...f, category: e.target.value })} /><datalist id="cats">{cats.map(x => <option key={x} value={x} />)}</datalist></div>
           <div><label className="label">الخامة (اختياري)</label><input className="field" value={f.material} onChange={e => setF({ ...f, material: e.target.value })} placeholder="جلد، قطن، حرير…" /></div>
           <div><label className="label">سعر البيع (دج)</label><input className="field num" inputMode="numeric" value={f.price} onChange={e => setF({ ...f, price: e.target.value.replace(/[^\d.]/g, '') })} /></div>
@@ -271,7 +279,7 @@ export function Editor({ c, product, onClose, initialBarcode, onSaved }: { c: Ca
             <div className="font-semibold text-ink flex items-center gap-2"><ScanBarcode size={18} /> الباركود</div>
             <div className="flex flex-wrap gap-1.5">
               <button type="button" onClick={genAllEan} className="h-9 rounded-lg px-3 text-[13px] bg-sc-low hover:bg-sc">توليد EAN-13 للكل</button>
-              <button type="button" onClick={genAllSku} className="h-9 rounded-lg px-3 text-[13px] bg-sc-low hover:bg-sc">توليد من SKU للكل</button>
+              <button type="button" onClick={genAllSku} className="h-9 rounded-lg px-3 text-[13px] bg-sc-low hover:bg-sc">توليد من المرجع للكل</button>
               <button type="button" onClick={() => setBc(b => Object.fromEntries(Object.entries(b).filter(([k]) => !keys.includes(k))))} className="h-9 rounded-lg px-3 text-[13px] text-out-fg hover:bg-out-bg">مسح</button>
             </div>
           </div>
@@ -287,7 +295,7 @@ export function Editor({ c, product, onClose, initialBarcode, onSaved }: { c: Ca
                   <div className="flex gap-1">
                     {<button type="button" title="بالكاميرا" onClick={() => setScanKey(k)} className="w-10 h-10 rounded-lg bg-sc-low grid place-items-center"><Camera size={17} /></button>}
                     <button type="button" title="توليد EAN-13" onClick={() => genEan(k)} className="h-10 px-2.5 rounded-lg bg-sc-low text-[12px] hover:bg-sc">EAN-13</button>
-                    <button type="button" title="توليد من SKU" onClick={() => genSku(k)} className="h-10 px-2.5 rounded-lg bg-sc-low text-[12px] hover:bg-sc">SKU</button>
+                    <button type="button" title="توليد من المرجع" onClick={() => genSku(k)} className="h-10 px-2.5 rounded-lg bg-sc-low text-[12px] hover:bg-sc">SKU</button>
                     <button type="button" title="باركود إضافي" onClick={() => setAltOpen(o => ({ ...o, [k]: !o[k] }))} className={`w-10 h-10 rounded-lg grid place-items-center ${altOpen[k] || alts[k] ? 'bg-gold-tint text-gold-text' : 'bg-sc-low'}`}><Plus size={16} /></button>
                   </div>
                 </div>
@@ -412,7 +420,7 @@ export default function Stock() {
   const variantsOf = (p: Product) => (c.byProduct.get(p.id!) || []).filter(v => p.sizes.includes(v.size))
   const shown = c.products.filter(p => {
     if (cat && p.category !== cat) return false
-    if (term && !(p.name.toLowerCase().includes(term) || p.sku.toLowerCase().includes(term) || variantsOf(p).some(v => v.barcode === term || !!v.alt?.includes(term)))) return false
+    if (term && !(score(term, [{ text: p.name }, { text: p.sku }, { text: p.category }, { text: p.material }]) >= 0 || variantsOf(p).some(v => v.barcode.toLowerCase() === term || !!v.alt?.some(a => a.toLowerCase() === term)))) return false
     if (filter === 'all') return true
     const lvs = variantsOf(p).map(v => levelOf(c.stock.get(v.id!) || 0, p.minStock))
     return filter === 'ok' ? lvs.every(l => l === 'ok') : lvs.includes(filter)
@@ -440,7 +448,10 @@ export default function Stock() {
         <div className="flex flex-wrap gap-2 items-center">
           <div className="relative flex-1 min-w-[220px]">
             <Search size={17} className="absolute start-3 top-1/2 -translate-y-1/2 text-umber" />
-            <input className="field ps-10" placeholder="ابحث بالاسم، SKU أو امسح الباركود" value={q} onChange={e => setQ(e.target.value)} />
+            <SuggestInput className="field ps-10" placeholder="ابحث بالاسم أو المرجع، أو امسح الباركود" value={q} onChange={setQ}
+              options={rank(c.products, q, p => [{ text: p.name }, { text: p.sku, code: true }, { text: p.category }, { text: p.material }], p => p.name)
+                .map(p => ({ key: p.id!, title: p.name, sub: `${p.sku} · ${p.category}`, lead: <ProductImage p={p} className="w-9 h-10 rounded shrink-0" /> }))}
+              onPick={id => setQ(c.prodById.get(id)?.sku || '')} />
           </div>
           <div className="flex bg-sc-low rounded p-1 text-[13px]">
             {([['all', 'الكل'], ['ok', 'متوفر'], ['low', 'منخفض'], ['out', 'نفد']] as [Filter, string][]).map(([k, l]) => (
@@ -474,7 +485,7 @@ export default function Stock() {
                   <div className="min-w-0">
                     <div className="text-[11px] text-gold-deep font-medium">{p.category}</div>
                     <div className="text-[16px] font-semibold text-ink leading-snug">{p.name}</div>
-                    <div className="text-[11px] text-umber num mt-0.5">SKU: {p.sku}{p.material && ` · ${p.material}`}</div>
+                    <div className="text-[11px] text-umber num mt-0.5">المرجع: {p.sku}{p.material && ` · ${p.material}`}</div>
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       <span className="pill bg-sc text-ink num">المجموع: {total}</span>
                       {lvs.includes('out') ? <StockPill level="out">مقاس نافد</StockPill> : lvs.includes('low') ? <StockPill level="low">مقاس منخفض</StockPill> : <StockPill level="ok">متوفر بالكامل</StockPill>}

@@ -6,6 +6,7 @@ import { useCatalog, type Catalog, findByCode } from '../lib/shop'
 import { savePurchase, voidPurchase, supplierBalances, paySupplier } from '../lib/biz'
 import { normCode } from '../lib/scanner'
 import { Modal, toast, Empty, Stat, ProductImage, ask } from '../components/ui'
+import { rank } from '../components/Suggest'
 import { Editor } from './Stock'
 
 /* ───────── إدخال الكميات بمصفوفة المقاسات ───────── */
@@ -68,7 +69,7 @@ function NewPurchase({ c, supplier, mode, onClose }: { c: Catalog; supplier?: Su
   const [newProd, setNewProd] = useState(false)
   const [busy, setBusy] = useState(false)
   const total = lines.reduce((a, l) => a + l.qty * l.cost, 0)
-  const found = q.trim() ? c.products.filter(p => p.name.includes(q.trim()) || p.sku.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
+  const found = q.trim() ? rank(c.products, q, p => [{ text: p.name }, { text: p.sku, code: true }, { text: p.category }, { text: p.material }], p => p.name, 8) : []
   const add = (ls: PurchaseLine[]) => {
     setLines(cur => {
       const out = [...cur]
@@ -109,7 +110,7 @@ function NewPurchase({ c, supplier, mode, onClose }: { c: Catalog; supplier?: Su
       </div>
       <form onSubmit={scan} className="relative">
         <Search size={17} className="absolute start-3 top-3 text-umber" />
-        <input className="field ps-10" placeholder="ابحث عن القطعة بالاسم أو SKU، أو امسح باركودها" value={q} onChange={e => setQ(e.target.value)} />
+        <input className="field ps-10" placeholder="ابحث عن القطعة بالاسم أو المرجع، أو امسح باركودها" value={q} onChange={e => setQ(e.target.value)} />
         {found.length > 0 && (
           <div className="absolute z-10 inset-x-0 top-12 card p-1 max-h-72 overflow-y-auto">
             {found.map(p => <button type="button" key={p.id} onClick={() => setPick(p)} className="w-full flex items-center gap-3 p-2 rounded hover:bg-sc-low text-start">

@@ -87,6 +87,7 @@ export async function saveProduct(inp: ProductInput): Promise<string> {
       await db.products.update(pid, {
         name: inp.name, category: inp.category, material: inp.material, price: inp.price, cost: inp.cost,
         image: inp.image, sizes: inp.sizes, colors: inp.colors, minStock: inp.minStock,
+        ...(inp.sku ? { sku: inp.sku } : {}),
       })
     } else {
       pid = await db.products.add({

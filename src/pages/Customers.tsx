@@ -5,6 +5,7 @@ import { db, money, localDate, dateOf, syncRole, type Customer } from '../lib/db
 import { currentWho } from '../lib/lock'
 import { allBalances, customerBalance, TIERS } from '../lib/shop'
 import { Modal, toast, go, Empty, Stat } from '../components/ui'
+import { SuggestInput, rank, score } from '../components/Suggest'
 
 function waCust(phone: string, text: string) {
   let d = phone.replace(/\D/g, '')
@@ -99,7 +100,7 @@ export default function Customers() {
   const bal = useLiveQuery(allBalances, []) || new Map<string, number>()
   const totalDebt = [...bal.values()].filter(v => v > 0).reduce((a, b) => a + b, 0)
   const shown = list
-    .filter(c => (!q || c.name.includes(q) || c.phone.replace(/\s/g, '').includes(q.replace(/\s/g, ''))) && (!debtOnly || (bal.get(c.id!) || 0) > 0))
+    .filter(c => (!q.trim() || score(q, [{ text: c.name }]) >= 0 || c.phone.replace(/\s/g, '').includes(q.replace(/\s/g, ''))) && (!debtOnly || (bal.get(c.id!) || 0) > 0))
     .sort((a, b) => (bal.get(b.id!) || 0) - (bal.get(a.id!) || 0) || a.name.localeCompare(b.name, 'ar'))
 
   return (
@@ -110,7 +111,9 @@ export default function Customers() {
         <Stat icon={<Wallet size={18} />} label="مجموع الديون" value={<span className={totalDebt ? 'text-out-fg' : ''}>{money(totalDebt)}</span>} foot={`${[...bal.values()].filter(v => v > 0).length} زبون عليه دين`} />
       </div>
       <div className="flex gap-2">
-        <div className="relative flex-1"><Search size={17} className="absolute start-3 top-1/2 -translate-y-1/2 text-umber" /><input className="field ps-10 bg-white border-stone-line" placeholder="ابحث بالاسم أو الهاتف" value={q} onChange={e => setQ(e.target.value)} /></div>
+        <div className="relative flex-1"><Search size={17} className="absolute start-3 top-1/2 -translate-y-1/2 text-umber" /><SuggestInput className="field ps-10 bg-white border-stone-line" placeholder="ابحث بالاسم أو الهاتف" value={q} onChange={setQ}
+          options={rank(list, q, x => [{ text: x.name }, { text: x.phone.replace(/\s/g, ''), code: true }], x => x.name).map(x => ({ key: x.id!, title: x.name, sub: x.phone + ((bal.get(x.id!) || 0) > 0 ? ` · دين ${money(bal.get(x.id!) || 0)}` : ''), lead: <span className="w-8 h-8 rounded-full grid place-items-center bg-sc text-[13px] font-semibold shrink-0">{x.name[0]}</span> }))}
+          onPick={id => { const x = list.find(y => y.id === id); if (x) setFile(x) }} /></div>
         <button onClick={() => setDebtOnly(!debtOnly)} className={debtOnly ? 'chip-on' : 'chip-off'}>عليهم دين</button>
       </div>
       {shown.length === 0 ? <Empty icon={<Users size={22} />} title="لا زبائن" /> : (

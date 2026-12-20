@@ -5,7 +5,9 @@ import {
   BarChart3, Lock, Download, RefreshCw, Smartphone,
 } from 'lucide-react'
 import { db, getSettings, DEFAULT_SETTINGS } from './lib/db'
-import { useRoute, go, Toaster, Asker } from './components/ui'
+import { useRoute, go, Toaster, Asker, ProductImage } from './components/ui'
+import { SuggestInput, rank } from './components/Suggest'
+import { useCatalog } from './lib/shop'
 import { TrialGate, TrialBanner } from './components/TrialGate'
 import { licenseStatus, type LicenseStatus } from './lib/license'
 import { initSyncRole, startServer, startSyncLoop, onSyncState, syncNow, type SyncState } from './lib/sync'
@@ -179,11 +181,7 @@ export default function App() {
                 <div className="text-[11px] text-umber flex items-center gap-1"><span className={`w-1.5 h-1.5 rounded-full ${boot.linked ? (sync?.error ? 'bg-out' : sync?.ok ? 'bg-ok' : 'bg-low') : 'bg-gold'}`} />{boot.linked ? (sync?.error ? 'دون اتصال بالحاسوب' : sync?.ok ? 'متزامن' : 'جارٍ الاتصال…') : (lock.who || settings.shopTag)}</div>
               </div>
             </div>
-            <form className="hidden md:flex flex-1 max-w-md items-center gap-2 h-10 px-3 rounded-lg bg-sc-low"
-              onSubmit={e => { e.preventDefault(); const q = new FormData(e.currentTarget).get('q') as string; if (q) { sessionStorage.setItem('mp_q', q); go('stock'); window.dispatchEvent(new Event('mp-q')) } }}>
-              <Search size={17} className="text-umber" />
-              <input name="q" className="bg-transparent outline-none flex-1 text-[14px]" placeholder="ابحث عن قطعة، باركود أو SKU…" />
-            </form>
+            <HeaderSearch />
             <div className="ms-auto flex items-center gap-2">
               {showLic && (
                 <button onClick={() => go('settings')} className={`hidden sm:inline-flex items-center gap-1.5 text-[12px] px-3 h-9 rounded-full ${lic.daysLeft <= 5 ? 'bg-out-bg text-out-fg' : 'bg-gold-tint text-gold-text border border-gold/30'}`}>
@@ -238,5 +236,22 @@ export default function App() {
       <Toaster />
       <Asker />
     </div>
+  )
+}
+
+/** بحث الرأس: اقتراحات القطع من أول حرف، والاختيار أو Enter يفتح المخزون على النتيجة */
+function HeaderSearch() {
+  const c = useCatalog()
+  const [q, setQ] = useState('')
+  const open = (v: string) => { if (!v.trim()) return; sessionStorage.setItem('mp_q', v.trim()); go('stock'); window.dispatchEvent(new Event('mp-q')); setQ('') }
+  return (
+    <form className="hidden md:flex flex-1 max-w-md items-center gap-2 h-10 px-3 rounded-lg bg-sc-low relative"
+      onSubmit={e => { e.preventDefault(); open(q) }}>
+      <Search size={17} className="text-umber" />
+      <SuggestInput value={q} onChange={setQ} className="bg-transparent outline-none flex-1 text-[14px]" placeholder="ابحث عن قطعة بالاسم أو المرجع أو الباركود…"
+        options={c ? rank(c.products, q, p => [{ text: p.name }, { text: p.sku, code: true }, { text: p.category }, { text: p.material }], p => p.name)
+          .map(p => ({ key: p.id!, title: p.name, sub: `${p.sku} · ${p.category}`, lead: <ProductImage p={p} className="w-9 h-10 rounded shrink-0" /> })) : []}
+        onPick={id => open(c?.prodById.get(id)?.sku || '')} />
+    </form>
   )
 }

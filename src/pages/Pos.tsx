@@ -9,6 +9,7 @@ import { useCatalog, productStock, levelOf, checkout, cartTotals, customerBalanc
 import { cart, useCart } from '../lib/cart'
 import { printReceipt } from '../lib/print'
 import { Modal, ProductImage, StockPill, toast, go, Empty, ask } from '../components/ui'
+import { SuggestInput, rank, score } from '../components/Suggest'
 import Scanner from '../components/Scanner'
 import { useScanner, normCode } from '../lib/scanner'
 import { beep } from '../lib/sound'
@@ -314,7 +315,7 @@ export default function Pos() {
 
   if (!c) return null
   const term = q.trim()
-  const shown = c.products.filter(p => (!cat || p.category === cat) && (!term || p.name.includes(term) || p.sku.toLowerCase().includes(term.toLowerCase()) || (p.material || '').includes(term)))
+  const shown = c.products.filter(p => (!cat || p.category === cat) && (!term || score(term, [{ text: p.name }, { text: p.sku }, { text: p.category }, { text: p.material }]) >= 0))
 
   /** إضافة قطعة بالباركود (أو 3*باركود): true إن عُرف الرمز */
   const addCode = (raw: string): boolean => {
@@ -375,9 +376,12 @@ export default function Pos() {
         <form onSubmit={scan} className="card p-2 flex items-center gap-2">
           <div className="relative flex-1">
             <ScanBarcode size={20} className="absolute start-3 top-1/2 -translate-y-1/2 text-umber" />
-            <input ref={input} value={q} onChange={e => setQ(e.target.value)}
+            <SuggestInput inputRef={input} value={q} onChange={setQ}
               className="w-full h-11 bg-sc-low rounded ps-11 pe-12 text-[14px] outline-none focus:bg-white focus:shadow-[0_0_0_1.5px_#0284C7]"
-              placeholder="ابحث بالاسم أو SKU — القارئ يعمل في أي وقت" />
+              placeholder="ابحث بالاسم أو المرجع — القارئ يعمل في أي وقت"
+              options={rank(c.products, q, p => [{ text: p.name }, { text: p.sku, code: true }, { text: p.category }, { text: p.material }], p => p.name)
+                .map(p => ({ key: p.id!, title: p.name, sub: `${p.sku} · ${money(p.price)}`, lead: <ProductImage p={p} className="w-9 h-10 rounded shrink-0" /> }))}
+              onPick={id => { setCat(''); setQ(c.prodById.get(id)?.sku || '') }} />
             {q ? <button type="button" onClick={() => setQ('')} className="absolute end-3 top-1/2 -translate-y-1/2 text-umber"><X size={16} /></button>
               : <kbd className="hidden md:block absolute end-3 top-1/2 -translate-y-1/2 text-[11px] bg-sc px-1.5 rounded text-umber">F2</kbd>}
           </div>
