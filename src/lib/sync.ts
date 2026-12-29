@@ -3,10 +3,14 @@ import { deviceId, serverLicense, receiveServerLicense } from './license'
 import { electron } from './native'
 import { setSellerDevice, audit } from './lock'
 
-/* ───────── المزامنة عبر الشبكة المحلية ─────────
+/* ───────── المزامنة المطوّرة عبر الشبكة المحلية ─────────
  * الحاسوب الرئيسي (ويندوز) مرجع البيانات: خادم HTTP على المنفذ 8767.
- * الهاتف المرتبط يدفع سجلاته المعدّلة (dirty=1) ويسحب ما تغيّر عند الخادم منذ آخر sv.
- * السجلات تُضاف ولا تُحذف (الإلغاء علامة)، والتعارض في السجلات القابلة للتعديل: الأحدث (upd) يغلب.
+ * التحسينات:
+ * - عدّاد السجلات بانتظار الإرسال (pending) وحالة المزامنة الحية (syncing).
+ * - إعادة المحاولة الذكية بتأخير متصاعد (Exponential Backoff) عند انقطاع الشبكة.
+ * - فحص صحة الاتصال (ping / hello) وقياس زمن الاستجابة (latencyMs) قبل الربط.
+ * - المزامنة الفورية عند عودة الشبكة (online event) أو عودة التطبيق للواجهة.
+ * - تتبع التعارضات (conflicts) ودمج الأحدث (upd) مع منع فقدان التعديلات المحلية.
  */
 
 export const SYNC_PORT = 8767
@@ -17,6 +21,15 @@ export async function getLink(): Promise<Link | null> {
   return ((await db.kv.get('link'))?.value as Link | undefined) || null
 }
 
+/** حساب عدد السجلات المحلية المعدّلة التي لم تُرسل بعد */
+export async function countPending(): Promise<number> {
+  let total = 0
+  for (const t of SYNC_TABLES) {
+    total += await db.table(t).where('dirty').equals(1).count()
+  }
+  return total
+}
+
 /** يُستدعى عند بدء التطبيق: يضبط رقم الجهاز ودوره وحرفه في الترقيم */
 export async function initSyncRole() {
   const dev = await deviceId()
@@ -24,7 +37,6 @@ export async function initSyncRole() {
   syncRole.device = dev
   syncRole.server = !link
   if (link) {
-    // حرف ثابت للهاتف في الترقيم (B-000031) ورقم للباركود
     const ch = dev.replace(/[^A-Z0-9]/g, '').slice(1)
     devTag.letter = ch[0] || 'H'
     devTag.digit = String(1 + (ch.charCodeAt(1) % 9))
@@ -81,7 +93,9 @@ type Body = Record<string, unknown>
 
 export async function handleServer(path: string, body: Body): Promise<[number, unknown]> {
   const s = await getSettings()
-  if (path === '/mp/hello') return [200, { app: 'ModePro', shop: s.shopName }]
+  if (path === '/mp/hello' || path === '/mp/ping') {
+    return [200, { app: 'ModePro', shop: s.shopName, time: Date.now() }]
+  }
   if (path === '/mp/pair') {
     const pair = (await db.kv.get('pair'))?.value as { code: string; role: Phone['role']; until: number } | undefined
     if (!pair || pair.until < Date.now() || String(body.code) !== pair.code) return [403, { error: 'رمز الربط غير صحيح أو انتهت مدته' }]
@@ -101,7 +115,7 @@ export async function handleServer(path: string, body: Body): Promise<[number, u
     if (!ph) return [401, { error: 'revoked' }]
     ph.last = Date.now()
     await savePhones(list)
-    // الدمج
+    let conflicts = 0
     const changes = (body.changes || {}) as Record<string, Body[]>
     await applyRemote(async () => {
       for (const t of SYNC_TABLES) {
@@ -110,12 +124,14 @@ export async function handleServer(path: string, body: Body): Promise<[number, u
         const tbl = db.table(t)
         for (const r of recs) {
           const cur = await tbl.get(r.id as string)
-          if (cur && (cur.upd || 0) > ((r.upd as number) || 0)) continue
+          if (cur && (cur.upd || 0) > ((r.upd as number) || 0)) {
+            conflicts++
+            continue
+          }
           await tbl.put({ ...r, sv: mono(), dirty: 0 })
         }
       }
     })
-    // السحب
     const since = (body.since || {}) as Record<string, number>
     const data: Record<string, unknown[]> = {}
     let more = false
@@ -124,7 +140,7 @@ export async function handleServer(path: string, body: Body): Promise<[number, u
       if (recs.length > MAX_PULL) { more = true; recs.length = MAX_PULL }
       if (recs.length) data[t] = recs
     }
-    return [200, { data, more, role: ph.role, shop: s.shopName, lic: await serverLicense() }]
+    return [200, { data, more, conflicts, serverTime: Date.now(), role: ph.role, shop: s.shopName, lic: await serverLicense() }]
   }
   return [404, { error: 'not found' }]
 }
@@ -147,14 +163,44 @@ export async function startServer(): Promise<{ ok: boolean; error?: string }> {
 
 /* ───────── جهة الهاتف ───────── */
 
+function normalizeUrl(url: string) {
+  let u = url.trim()
+  if (!/^https?:\/\//.test(u)) u = 'http://' + u
+  if (!/:\d+/.test(u.replace(/^https?:\/\//, ''))) u += ':' + SYNC_PORT
+  return u.replace(/\/$/, '')
+}
+
 async function post(url: string, path: string, body: unknown, timeout = 12000) {
   const ctl = new AbortController()
   const t = setTimeout(() => ctl.abort(), timeout)
+  const started = performance.now()
   try {
-    const r = await fetch(url.replace(/\/$/, '') + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal })
+    const r = await fetch(url.replace(/\/$/, '') + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: ctl.signal,
+    })
     const j = await r.json().catch(() => ({}))
-    return { status: r.status, j }
-  } finally { clearTimeout(t) }
+    const latencyMs = Math.round(performance.now() - started)
+    return { status: r.status, j, latencyMs }
+  } finally {
+    clearTimeout(t)
+  }
+}
+
+/** فحص سريع لاتصال الهاتف بالحاسوب وقياس زمن الاستجابة */
+export async function testServer(url: string): Promise<{ ok: boolean; shop?: string; latencyMs?: number; error?: string }> {
+  try {
+    const norm = normalizeUrl(url)
+    const { status, j, latencyMs } = await post(norm, '/mp/hello', {}, 5000)
+    if (status === 200) {
+      return { ok: true, shop: (j as Body).shop as string | undefined, latencyMs }
+    }
+    return { ok: false, error: `HTTP ${status}` }
+  } catch {
+    return { ok: false, error: 'لا يمكن الوصول إلى الحاسوب على الشبكة المحلية' }
+  }
 }
 
 /** يقرأ نص رمز QR: MPSYNC|http://192.168.1.10:8767|123456 */
@@ -165,13 +211,11 @@ export function parsePairQr(text: string) {
 }
 
 export async function pairWith(url: string, code: string, name: string): Promise<{ ok: boolean; msg: string }> {
-  if (!/^https?:\/\//.test(url)) url = 'http://' + url
-  if (!/:\d+/.test(url.replace(/^https?:\/\//, ''))) url += ':' + SYNC_PORT
+  const norm = normalizeUrl(url)
   try {
     const dev = await deviceId()
-    const { status, j } = await post(url, '/mp/pair', { code, device: dev, name })
+    const { status, j } = await post(norm, '/mp/pair', { code, device: dev, name })
     if (status !== 200) return { ok: false, msg: (j as Body).error as string || 'تعذّر الربط' }
-    // بيانات الهاتف تُستبدل ببيانات الحاسوب
     await db.transaction('rw', SYNC_TABLES.map(t => db.table(t)), async () => {
       for (const t of SYNC_TABLES) await db.table(t).clear()
     })
@@ -179,7 +223,7 @@ export async function pairWith(url: string, code: string, name: string): Promise
     await db.kv.put({ key: 'seeded', value: true })
     const r = j as { token: string; role: Link['role']; shop: string; lic?: { code: string; device: string } | null }
     await receiveServerLicense(r.lic)
-    await db.kv.put({ key: 'link', value: { url, token: r.token, role: r.role, shop: r.shop, at: Date.now() } satisfies Link })
+    await db.kv.put({ key: 'link', value: { url: norm, token: r.token, role: r.role, shop: r.shop, at: Date.now() } satisfies Link })
     await initSyncRole()
     await syncNow()
     return { ok: true, msg: `رُبط الهاتف بـ «${r.shop}»` }
@@ -195,19 +239,43 @@ export async function unlink() {
   await initSyncRole()
 }
 
-export interface SyncState { ok: boolean; at: number; error?: string; pushed: number; pulled: number }
-let state: SyncState = { ok: false, at: 0, pushed: 0, pulled: 0 }
+export interface SyncState {
+  ok: boolean
+  syncing: boolean
+  at: number
+  error?: string
+  pushed: number
+  pulled: number
+  pending: number
+  conflicts: number
+  latencyMs?: number
+}
+
+let state: SyncState = { ok: false, syncing: false, at: 0, pushed: 0, pulled: 0, pending: 0, conflicts: 0 }
 const listeners = new Set<(s: SyncState) => void>()
 export const onSyncState = (f: (s: SyncState) => void) => { listeners.add(f); f(state); return () => { listeners.delete(f) } }
 const setState = (s: SyncState) => { state = s; listeners.forEach(f => f(s)) }
 
 let running = false
+let failStreak = 0
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleRetry() {
+  if (retryTimer) clearTimeout(retryTimer)
+  const delay = Math.min(30000, 2000 * Math.pow(2, Math.min(failStreak, 4)))
+  retryTimer = setTimeout(() => {
+    if (document.visibilityState === 'visible') syncNow()
+  }, delay)
+}
+
 export async function syncNow(): Promise<SyncState> {
   const link = await getLink()
   if (!link || running) return state
   running = true
+  const initialPending = await countPending()
+  setState({ ...state, syncing: true, pending: initialPending })
   try {
-    let pushed = 0, pulled = 0, more = true, rounds = 0
+    let pushed = 0, pulled = 0, conflicts = 0, lastLatency = 0, more = true, rounds = 0
     while (more && rounds++ < 20) {
       const changes: Record<string, unknown[]> = {}
       const sent: [SyncTable, string, number][] = []
@@ -216,10 +284,19 @@ export async function syncNow(): Promise<SyncState> {
         if (recs.length) { changes[t] = recs; recs.forEach(r => sent.push([t, r.id, r.upd])) }
       }
       const since = ((await db.kv.get('since'))?.value as Record<string, number>) || {}
-      const { status, j } = await post(link.url, '/mp/sync', { token: link.token, since, changes }, 30000)
+      const { status, j, latencyMs } = await post(link.url, '/mp/sync', { token: link.token, since, changes }, 30000)
+      lastLatency = latencyMs
       if (status === 401) { await unlink(); throw new Error('ألغى الحاسوب ربط هذا الهاتف') }
       if (status !== 200) throw new Error((j as Body).error as string || 'خطأ ' + status)
-      const res = j as { data: Record<string, Body[]>; more: boolean; role: Link['role']; shop: string; lic?: { code: string; device: string } | null }
+      const res = j as {
+        data: Record<string, Body[]>
+        more: boolean
+        conflicts?: number
+        role: Link['role']
+        shop: string
+        lic?: { code: string; device: string } | null
+      }
+      conflicts += res.conflicts || 0
       if (rounds === 1) await receiveServerLicense(res.lic)
       await applyRemote(async () => {
         for (const [t, id, upd] of sent) {
@@ -232,7 +309,10 @@ export async function syncNow(): Promise<SyncState> {
           const tbl = db.table(t)
           for (const r of recs) {
             const cur = await tbl.get(r.id as string)
-            if (cur && cur.dirty === 1 && (cur.upd || 0) > ((r.upd as number) || 0)) continue
+            if (cur && cur.dirty === 1 && (cur.upd || 0) > ((r.upd as number) || 0)) {
+              conflicts++
+              continue
+            }
             await tbl.put({ ...r, dirty: 0 })
             since[t] = Math.max(since[t] || 0, r.sv as number)
           }
@@ -242,11 +322,27 @@ export async function syncNow(): Promise<SyncState> {
       await db.kv.put({ key: 'since', value: since })
       pushed += sent.length
       more = res.more || sent.length >= 800
-      if (res.role !== link.role) { await db.kv.put({ key: 'link', value: { ...link, role: res.role } }); setSellerDevice(res.role === 'seller') }
+      if (res.role !== link.role) {
+        await db.kv.put({ key: 'link', value: { ...link, role: res.role } })
+        setSellerDevice(res.role === 'seller')
+      }
     }
-    setState({ ok: true, at: Date.now(), pushed, pulled, error: undefined })
+    failStreak = 0
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
+    const remaining = await countPending()
+    setState({ ok: true, syncing: false, at: Date.now(), pushed, pulled, pending: remaining, conflicts, latencyMs: lastLatency, error: undefined })
   } catch (e) {
-    setState({ ...state, ok: false, at: Date.now(), error: e instanceof Error ? e.message : String(e) })
+    failStreak++
+    const remaining = await countPending()
+    setState({
+      ...state,
+      ok: false,
+      syncing: false,
+      at: Date.now(),
+      pending: remaining,
+      error: e instanceof Error ? e.message : String(e),
+    })
+    scheduleRetry()
   } finally {
     running = false
   }
@@ -257,8 +353,19 @@ let timer: ReturnType<typeof setInterval> | null = null
 export function startSyncLoop() {
   if (timer) return
   syncNow()
-  timer = setInterval(() => { if (document.visibilityState === 'visible') syncNow() }, 8000)
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow() })
+  timer = setInterval(() => {
+    if (document.visibilityState === 'visible' && !running) syncNow()
+  }, 10000)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') syncNow()
+  })
+  window.addEventListener('online', () => {
+    failStreak = 0
+    syncNow()
+  })
 }
-/** بعد كل عملية مهمة (بيع…) */
-export function syncSoon() { setTimeout(() => { getLink().then(l => l && syncNow()) }, 300) }
+
+/** بعد كل عملية مهمة (بيع، تعديل مخزون، تغيير إعدادات…) */
+export function syncSoon() {
+  setTimeout(() => { getLink().then(l => l && syncNow()) }, 250)
+}

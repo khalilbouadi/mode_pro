@@ -4,11 +4,12 @@ import { Lock, KeyRound, MessageCircle, Download, UserRound, Sparkles, Store, Sh
 import { pairWith, parsePairQr } from '../lib/sync'
 import { isElectron } from '../lib/native'
 import Scanner from './Scanner'
-import { db, getSettings } from '../lib/db'
+import { db, getSettings, type PermissionKey } from '../lib/db'
 import { activate, type LicenseStatus } from '../lib/license'
 import { CONTACT_PHONE, waLink, PRICE_INFO } from '../lib/brand'
 import { openUrl } from '../lib/native'
-import { useIsOwner, ownerLogin, sellerLogin, useLock, setWho, useOwnerPinSet } from '../lib/lock'
+import { useIsOwner, useHasPerm, ownerLogin, sellerLogin, useLock, setWho, useOwnerPinSet } from '../lib/lock'
+import { t, useLang } from '../lib/i18n'
 import { exportBackup } from '../lib/backup'
 import { seedDemo } from '../lib/shop'
 import { toast } from './ui'
@@ -101,13 +102,14 @@ function PinPad({ onSubmit, title, sub }: { onSubmit: (pin: string) => Promise<b
 /* ───────── من يبيع الآن؟ ───────── */
 
 export function WhoPicker({ onDone }: { onDone?: () => void }) {
+  useLang()
   const users = useLiveQuery(() => db.users.filter(u => u.active).toArray(), []) || []
   const [pick, setPick] = useState<string | null>(null)
   const pinSet = useOwnerPinSet()
   const u = users.find(x => x.id === pick)
   const asOwner = async (pin?: string) => {
     if (pinSet && !(await ownerLogin(pin || ''))) return false
-    setWho((await getSettings()).cashier || 'صاحب المحل')
+    setWho((await getSettings()).cashier || 'صاحب المحل', '')
     onDone?.()
     return true
   }
@@ -115,28 +117,32 @@ export function WhoPicker({ onDone }: { onDone?: () => void }) {
     <div className="min-h-screen bg-canvas grid place-items-center p-5">
       <div className="card w-full max-w-md p-6">
         {pick === '__owner' ? <>
-          <PinPad title="صاحب المحل" sub="كلمة سر صاحب المحل" onSubmit={asOwner} />
-          <button className="text-[13px] text-umber mt-4 block mx-auto" onClick={() => setPick(null)}>رجوع</button>
+          <PinPad title={t('gate.ownerBtn')} sub={t('gate.enterPin')} onSubmit={asOwner} />
+          <button className="text-[13px] text-umber mt-4 block mx-auto" onClick={() => setPick(null)}>{t('gate.back')}</button>
         </> : !u ? <>
           <div className="text-center mb-5"><div className="w-14 h-14 rounded-full bg-sc-low grid place-items-center mx-auto mb-2"><UserRound /></div>
-            <div className="text-[20px] font-semibold">من يبيع الآن؟</div><div className="text-[13px] text-umber">يُسجَّل اسمك على كل عملية</div></div>
+            <div className="text-[20px] font-semibold">{t('gate.whoTitle')}</div><div className="text-[13px] text-umber">{t('gate.whoSub')}</div></div>
           <div className="grid grid-cols-2 gap-2">
-            {users.map(x => <button key={x.id} onClick={() => setPick(x.id!)} className="h-20 rounded-lg border border-stone-line hover:border-gold flex flex-col items-center justify-center gap-1">
-              <span className="w-9 h-9 rounded-full bg-gold-soft text-gold-deep grid place-items-center font-semibold">{x.name[0]}</span><span className="text-[14px] font-medium">{x.name}</span></button>)}
+            {users.map(x => <button key={x.id} onClick={() => setPick(x.id!)} className="h-24 rounded-lg border border-stone-line hover:border-gold flex flex-col items-center justify-center gap-1 p-2">
+              <span className="w-9 h-9 rounded-full bg-gold-soft text-gold-deep grid place-items-center font-semibold">{x.name[0]}</span>
+              <span className="text-[14px] font-medium truncate max-w-full">{x.name}</span>
+              <span className="text-[10px] text-umber">{x.role === 'manager' ? t('role.manager') : t('role.worker')}</span>
+            </button>)}
           </div>
-          <button onClick={() => (pinSet ? setPick('__owner') : asOwner())} className="w-full mt-3 h-12 rounded-lg bg-ink text-white text-[14px] flex items-center justify-center gap-2"><ShieldCheck size={16} className="text-gold" /> صاحب المحل</button>
+          <button onClick={() => (pinSet ? setPick('__owner') : asOwner())} className="w-full mt-3 h-12 rounded-lg bg-ink text-white text-[14px] flex items-center justify-center gap-2"><ShieldCheck size={16} className="text-gold" /> {t('gate.ownerBtn')}</button>
         </> : <>
-          <PinPad title={u.name} sub="أدخل رمزك" onSubmit={async p => { const ok = await sellerLogin(u, p); if (ok) onDone?.(); return ok }} />
-          <button className="text-[13px] text-umber mt-4 block mx-auto" onClick={() => setPick(null)}>رجوع</button>
+          <PinPad title={u.name} sub={t('gate.enterPin')} onSubmit={async p => { const ok = await sellerLogin(u, p); if (ok) onDone?.(); return ok }} />
+          <button className="text-[13px] text-umber mt-4 block mx-auto" onClick={() => setPick(null)}>{t('gate.back')}</button>
         </>}
       </div>
     </div>
   )
 }
 
-/* ───────── صفحات صاحب المحل ───────── */
+/* ───────── صفحات صاحب المحل والصلاحيات ───────── */
 
 export function OwnerOnly({ children }: { children: ReactNode }) {
+  useLang()
   const isOwner = useIsOwner()
   const l = useLock()
   if (isOwner) return <>{children}</>
@@ -144,8 +150,21 @@ export function OwnerOnly({ children }: { children: ReactNode }) {
     <div className="max-w-sm mx-auto card p-6 mt-6">
       <div className="text-center mb-2"><ShieldCheck className="mx-auto text-gold mb-2" /></div>
       {l.sellerDevice
-        ? <div className="text-center"><div className="font-semibold">هذه الصفحة لصاحب المحل</div><div className="text-[13px] text-umber mt-1">هذا الهاتف مرتبط بصفة «بائع».</div></div>
-        : <PinPad title="هذه الصفحة لصاحب المحل" sub="أدخل كلمة سر صاحب المحل" onSubmit={ownerLogin} />}
+        ? <div className="text-center"><div className="font-semibold">{t('gate.restricted')}</div><div className="text-[13px] text-umber mt-1">{t('gate.askManager')}</div></div>
+        : <PinPad title={t('gate.ownerBtn')} sub={t('gate.enterPin')} onSubmit={ownerLogin} />}
+    </div>
+  )
+}
+
+export function PermOnly({ perm, children }: { perm: PermissionKey; children: ReactNode }) {
+  useLang()
+  const allowed = useHasPerm(perm)
+  if (allowed) return <>{children}</>
+  return (
+    <div className="max-w-sm mx-auto card p-6 mt-6 text-center">
+      <Lock className="mx-auto text-gold mb-2" />
+      <div className="font-semibold">{t('gate.restricted')}</div>
+      <div className="text-[13px] text-umber mt-1">{t('gate.askManager')}</div>
     </div>
   )
 }
