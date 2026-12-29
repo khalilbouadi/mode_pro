@@ -59,6 +59,10 @@ function startServer() {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
       if (req.method === 'OPTIONS') { res.writeHead(204); return res.end() }
       const url = (req.url || '').split('?')[0]
+      if (url === '/mp/ping' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+        return res.end(JSON.stringify({ ok: true, app: 'ModePro', port: SYNC_PORT, time: Date.now() }))
+      }
       if (!url.startsWith('/mp/')) { res.writeHead(404); return res.end() }
       let raw = ''
       req.on('data', c => { raw += c; if (raw.length > 60e6) req.destroy() })

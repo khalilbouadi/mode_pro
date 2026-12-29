@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie'
+import { getLang } from './i18n'
 
 export type Color = { name: string; hex: string }
 export type ID = string
@@ -151,7 +152,28 @@ export interface Closing extends SyncFields {
   note?: string
 }
 
-export interface User extends SyncFields { name: string; pin: string; active: boolean; createdAt: number }
+export type PermissionKey =
+  | 'viewDashboard'
+  | 'viewRevenue'
+  | 'viewReports'
+  | 'manageStock'
+  | 'manageSuppliers'
+  | 'manageExpenses'
+  | 'manageSettings'
+  | 'changeCurrency'
+  | 'giveBigDiscount'
+  | 'voidSales'
+
+export type UserRole = 'manager' | 'worker'
+
+export interface User extends SyncFields {
+  name: string
+  pin: string
+  active: boolean
+  role?: UserRole
+  permissions?: Partial<Record<PermissionKey, boolean>>
+  createdAt: number
+}
 
 export interface Audit extends SyncFields { kind: string; text: string; by?: string; device?: string; at: number; date: string }
 
@@ -268,14 +290,41 @@ export const addDays = (date: string, n: number) => {
   return localDate(new Date(y, m - 1, d + n).getTime())
 }
 
-/** تنسيق المبلغ بالدينار: 12 500 دج */
+export type CurrencyCode = 'DZD' | 'EUR' | 'USD' | 'MAD' | 'TND' | 'SAR'
+
+export const CURRENCIES: Record<CurrencyCode, { code: CurrencyCode; symbolAr: string; symbolFr: string; labelAr: string; labelFr: string }> = {
+  DZD: { code: 'DZD', symbolAr: 'دج', symbolFr: 'DA', labelAr: 'دينار جزائري (دج)', labelFr: 'Dinar algérien (DA)' },
+  EUR: { code: 'EUR', symbolAr: '€', symbolFr: '€', labelAr: 'يورو (€)', labelFr: 'Euro (€)' },
+  USD: { code: 'USD', symbolAr: '$', symbolFr: '$', labelAr: 'دولار أمريكي ($)', labelFr: 'Dollar US ($)' },
+  MAD: { code: 'MAD', symbolAr: 'د.م', symbolFr: 'MAD', labelAr: 'درهم مغربي (د.م)', labelFr: 'Dirham marocain (MAD)' },
+  TND: { code: 'TND', symbolAr: 'د.ت', symbolFr: 'TND', labelAr: 'دينار تونسي (د.ت)', labelFr: 'Dinar tunisien (TND)' },
+  SAR: { code: 'SAR', symbolAr: 'ر.س', symbolFr: 'SAR', labelAr: 'ريال سعودي (ر.س)', labelFr: 'Riyal saoudien (SAR)' },
+}
+
+let activeCurrency: CurrencyCode = (() => {
+  try {
+    const c = localStorage.getItem('mp_currency') as CurrencyCode | null
+    return c && CURRENCIES[c] ? c : 'DZD'
+  } catch { return 'DZD' }
+})()
+
+export function getCurrency(): CurrencyCode { return activeCurrency }
+export function setCurrencyDisplay(code: CurrencyCode) {
+  if (!CURRENCIES[code]) return
+  activeCurrency = code
+  try { localStorage.setItem('mp_currency', code) } catch { /* ignore */ }
+}
+
+/** تنسيق المبلغ بالعملة المختارة */
 export function money(v: number, withUnit = true) {
   const neg = v < 0
   const n = Math.round(Math.abs(v) * 100) / 100
   const [i, f] = n.toFixed(2).split('.')
   const int = i.replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
   const s = (neg ? '-' : '') + int + (f !== '00' ? ',' + f : '')
-  return '⁦' + s + (withUnit ? ' دج' : '') + '⁩'
+  const cur = CURRENCIES[activeCurrency] || CURRENCIES.DZD
+  const unit = getLang() === 'fr' ? cur.symbolFr : cur.symbolAr
+  return '⁦' + s + (withUnit ? ' ' + unit : '') + '⁩'
 }
 export const num = (v: number) => '⁦' + String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + '⁩'
 
@@ -284,8 +333,11 @@ export const dateOf = (t: number) => new Date(t).toLocaleDateString('fr-FR')
 
 export const AR_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت']
 export const AR_MONTHS = ['جانفي', 'فيفري', 'مارس', 'أفريل', 'ماي', 'جوان', 'جويلية', 'أوت', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر']
+export const FR_DAYS = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi']
+export const FR_MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre']
 export const longDate = (t = Date.now()) => {
   const d = new Date(t)
+  if (getLang() === 'fr') return `${FR_DAYS[d.getDay()]} ${d.getDate()} ${FR_MONTHS[d.getMonth()]}`
   return `${AR_DAYS[d.getDay()]} ${d.getDate()} ${AR_MONTHS[d.getMonth()]}`
 }
 
@@ -303,6 +355,8 @@ export interface Settings {
   tva: number // 0 = لا تظهر
   cashier: string
   minStockDefault: number
+  currency?: CurrencyCode
+  lang?: 'ar' | 'fr'
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -316,15 +370,19 @@ export const DEFAULT_SETTINGS: Settings = {
   tva: 0,
   cashier: 'صاحب المحل',
   minStockDefault: 2,
+  currency: 'DZD',
+  lang: 'ar',
 }
 
 export async function getSettings(): Promise<Settings> {
   const r = await db.config.get('settings')
   const local = (await db.kv.get('localCashier'))?.value as string | undefined
   const s = { ...DEFAULT_SETTINGS, ...((r?.value as Partial<Settings>) || {}) }
+  if (s.currency) setCurrencyDisplay(s.currency)
   return local ? { ...s, cashier: local } : s
 }
 export async function saveSettings(s: Settings) {
+  if (s.currency) setCurrencyDisplay(s.currency)
   await db.config.put({ id: 'settings', value: s })
 }
 
